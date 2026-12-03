@@ -7,6 +7,7 @@ from typing import Optional
 
 import jwt
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo import ReturnDocument
 
 from app.core.config import settings
 from app.core.exceptions import (
@@ -102,22 +103,41 @@ async def request_otp(db: AsyncIOMotorDatabase, phone: str) -> dict:
     return out
 
 
+async def _consume_otp(db: AsyncIOMotorDatabase, phone: str, otp: str) -> None:
+    """Check an OTP, counting the attempt atomically *before* comparing.
+
+    Reserving the attempt with one find_one_and_update means concurrent guesses
+    can't all read `attempts=0` and slip past OTP_MAX_ATTEMPTS: only that many
+    requests ever reach the comparison for a given code. A correct code is
+    consumed with a conditional delete, so it can't be used twice either.
+    """
+    now = utcnow()
+    record = await db.otp_codes.find_one_and_update(
+        {"phone": phone, "attempts": {"$lt": settings.OTP_MAX_ATTEMPTS}, "expires_at": {"$gt": now}},
+        {"$inc": {"attempts": 1}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if record is None:
+        existing = await db.otp_codes.find_one({"phone": phone})
+        if not existing:
+            raise validation_error("OTP not requested or expired.")
+        await db.otp_codes.delete_one({"_id": existing["_id"]})
+        if existing["expires_at"].replace(tzinfo=timezone.utc) <= now:
+            raise validation_error("OTP expired.")
+        raise business_rule("OTP_LOCKED", "Too many attempts. Request a new OTP.")
+
+    if not verify_secret(otp, record["code_hash"]):
+        raise validation_error("Invalid OTP.", {"otp": ["incorrect"]})
+
+    consumed = await db.otp_codes.delete_one({"_id": record["_id"]})
+    if consumed.deleted_count == 0:
+        # A parallel request with the same code already used it.
+        raise validation_error("OTP not requested or expired.")
+
+
 async def verify_otp(db: AsyncIOMotorDatabase, phone: str, otp: str) -> dict:
     if not settings.AUTH_BYPASS_OTP:
-        record = await db.otp_codes.find_one({"phone": phone})
-        if not record:
-            raise validation_error("OTP not requested or expired.")
-        if record["expires_at"].replace(tzinfo=timezone.utc) < utcnow():
-            await db.otp_codes.delete_one({"_id": record["_id"]})
-            raise validation_error("OTP expired.")
-        if record.get("attempts", 0) >= settings.OTP_MAX_ATTEMPTS:
-            await db.otp_codes.delete_one({"_id": record["_id"]})
-            raise business_rule("OTP_LOCKED", "Too many attempts. Request a new OTP.")
-        if not verify_secret(otp, record["code_hash"]):
-            await db.otp_codes.update_one({"_id": record["_id"]}, {"$inc": {"attempts": 1}})
-            raise validation_error("Invalid OTP.", {"otp": ["incorrect"]})
-
-        await db.otp_codes.delete_one({"_id": record["_id"]})
+        await _consume_otp(db, phone, otp)
 
     user = await db.users.find_one({"phone": phone})
     if not user:
