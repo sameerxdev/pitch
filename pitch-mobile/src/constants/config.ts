@@ -24,8 +24,11 @@ export const Config = {
   PAYMENT_POLL_TIMEOUT_MS: 300_000,
   SESSION_TIMEOUT_DAYS: 30,
   /**
-   * When true, last signed-in user is restored from SecureStore on launch.
-   * When false, tokens/user are cleared on each cold start so the app always opens at enter-phone (avoids stale demo roles e.g. admin).
+   * When true, the signed-in user is restored from SecureStore on launch (store
+   * builds). When false, every cold start opens at phone entry, which is handy
+   * while switching between seeded roles in development.
+   * EXPO_PUBLIC_PERSIST_AUTH_SESSION overrides; default: off in dev, on in release.
    */
-  PERSIST_AUTH_SESSION: false,
+  PERSIST_AUTH_SESSION:
+    (process.env.EXPO_PUBLIC_PERSIST_AUTH_SESSION ?? (__DEV__ ? "false" : "true")) === "true",
 } as const;
