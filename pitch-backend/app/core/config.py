@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     # Comma-separated list in env (e.g. "*" or "https://a.com,https://b.com").
     # Kept as raw string to avoid pydantic-settings trying to JSON-decode list fields.
     CORS_ORIGINS: str = "*"
+    # Comma-separated Host names the API answers to, e.g. "api.pitch.pk".
+    # "*" (default) disables the check; set it in production.
+    ALLOWED_HOSTS: str = "*"
 
     MONGO_URI: str = "mongodb://localhost:27017"
     MONGO_DB: str = "pitch"
@@ -122,6 +125,14 @@ class Settings(BaseSettings):
         if not self.is_development and self.JWT_SECRET == self.QR_SECRET:
             raise ValueError("QR_SECRET must differ from JWT_SECRET.")
         return self
+
+    @property
+    def allowed_hosts_list(self) -> List[str]:
+        hosts = [h.strip() for h in (self.ALLOWED_HOSTS or "").split(",") if h.strip()]
+        if not hosts or "*" in hosts:
+            return ["*"]
+        # The container's own healthcheck calls http://127.0.0.1:8000/health.
+        return hosts + ["localhost", "127.0.0.1"]
 
     @property
     def trusted_proxies_list(self) -> List[str]:
