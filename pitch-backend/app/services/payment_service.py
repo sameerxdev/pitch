@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 from bson import ObjectId
@@ -12,6 +13,8 @@ from app.services import notification_service
 from app.services.booking_service import issue_qr_token
 from app.services.serializers import payment_to_out
 from app.utils.ids import to_oid
+
+logger = logging.getLogger(__name__)
 
 
 async def initiate_payment(
@@ -29,6 +32,19 @@ async def initiate_payment(
         raise business_rule("INVALID_BOOKING_STATE", "Payment can only be initiated for held bookings.")
 
     now = utcnow()
+    # One pending payment per booking: retrying (or switching method) reuses it,
+    # so a player can't end up paying twice through two open payments.
+    existing = await db.payments.find_one({"booking_id": booking["_id"], "status": "pending"})
+    if existing:
+        await db.payments.update_one(
+            {"_id": existing["_id"]}, {"$set": {"method": method, "updated_at": now}}
+        )
+        payment_id = str(existing["_id"])
+        payment_url = f"https://gateway.example.local/{method}/pay/{payment_id}"
+        if settings.PAYMENT_AUTO_COMPLETE:
+            await mark_payment_completed(db, payment_id, f"DEV-AUTOCOMPLETE-{payment_id[-6:]}")
+        return {"payment_url": payment_url, "payment_id": payment_id}
+
     doc = {
         "booking_id": booking["_id"],
         "player_id": player["_id"],
@@ -38,6 +54,7 @@ async def initiate_payment(
         "gateway_txn_id": None,
         "paid_at": None,
         "refunded_at": None,
+        "requires_refund": False,
         "created_at": now,
         "updated_at": now,
     }
@@ -76,14 +93,33 @@ async def mark_payment_completed(
         raise not_found("Payment not found.")
     if payment.get("status") == "completed":
         return payment_to_out(payment)
+    if payment.get("status") not in ("pending", "failed"):
+        # e.g. already refunded — a late or replayed webhook must not revive it.
+        raise business_rule("INVALID_PAYMENT_STATE", f"Payment is {payment.get('status')}.")
 
     now = utcnow()
+    booking = await db.bookings.find_one({"_id": payment["booking_id"]})
+    confirmable = bool(booking) and booking.get("status") == "on_hold"
     await db.payments.update_one(
         {"_id": payment["_id"]},
-        {"$set": {"status": "completed", "gateway_txn_id": gateway_txn_id, "paid_at": now, "updated_at": now}},
+        {
+            "$set": {
+                "status": "completed",
+                "gateway_txn_id": gateway_txn_id,
+                "paid_at": now,
+                "updated_at": now,
+                # Money arrived for a booking we can no longer honour (hold expired
+                # or cancelled): flag it so it's refunded (sc-51) instead of lost.
+                "requires_refund": not confirmable,
+            }
+        },
     )
-    booking = await db.bookings.find_one({"_id": payment["booking_id"]})
-    if booking and booking.get("status") == "on_hold":
+    if not confirmable:
+        logger.warning(
+            "Payment %s completed but booking %s is %s; flagged requires_refund",
+            payment_id, payment["booking_id"], booking.get("status") if booking else "missing",
+        )
+    if confirmable:
         qr_token = issue_qr_token(str(booking["_id"]), str(booking["ground_id"]))
         await db.bookings.update_one(
             {"_id": booking["_id"]},
@@ -113,9 +149,12 @@ async def mark_payment_failed(db: AsyncIOMotorDatabase, payment_id: str) -> dict
     payment = await db.payments.find_one({"_id": to_oid(payment_id)})
     if not payment:
         raise not_found("Payment not found.")
+    if payment.get("status") != "pending":
+        # A failure notice must never overwrite a completed or refunded payment.
+        return payment_to_out(payment)
     now = utcnow()
     await db.payments.update_one(
-        {"_id": payment["_id"]},
+        {"_id": payment["_id"], "status": "pending"},
         {"$set": {"status": "failed", "updated_at": now}},
     )
     payment = await db.payments.find_one({"_id": payment["_id"]})

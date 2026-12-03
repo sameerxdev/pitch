@@ -137,8 +137,12 @@ gateway hit:
 - `POST /api/v1/payments/webhooks/jazzcash`
 - `POST /api/v1/payments/webhooks/easypaisa`
 
-with `{ payment_id, gateway_txn_id, status, signature }`. **Signature
-verification is left as a TODO** — implement per the gateway's docs.
+with `{ payment_id, gateway_txn_id, status, signature }`.
+
+**Webhook guard (interim).** Each request must carry `X-Webhook-Secret` matching
+`PAYMENT_WEBHOOK_SECRET`; a wrong or missing header gets `401`, and with the setting
+empty every webhook gets `403 WEBHOOKS_DISABLED`. Real gateways sign the body
+instead, so replace this with each provider's signature check when wiring them.
 
 On webhook `status: "completed"` the server:
 
@@ -146,6 +150,16 @@ On webhook `status: "completed"` the server:
 2. Issues a signed QR token (`booking.qr_token` / `booking.qr_code`)
 3. Transitions booking → `confirmed`
 4. Transitions slot → `booked`
+
+Payment state rules:
+
+- A booking has at most one `pending` payment; calling `/payments/initiate` again
+  reuses it (switching the method if needed).
+- If a payment completes after its booking is no longer `on_hold` (hold expired,
+  cancelled, or already paid), the payment is still recorded as `completed` but the
+  booking is left alone and the payment is flagged `requires_refund: true`.
+- A `failed` notice only applies to a `pending` payment; a `completed` notice for a
+  `refunded` payment is refused (`422 INVALID_PAYMENT_STATE`).
 
 The client polls `GET /payments/{payment_id}` every 3s (timeout 5 min) until
 status is `completed` or `failed`.
@@ -205,6 +219,7 @@ POST /api/v1/bookings/{booking_id}/complete
 | `SMSGATE_USERNAME` / `SMSGATE_PASSWORD` | — | Shown in the SMSGate app |
 | `SMS_TIMEOUT_SECONDS` | `10` | Per-request timeout when calling the phone |
 | `PAYMENT_AUTO_COMPLETE` | `true` | Settle payments without a gateway. **Disable in production** |
+| `PAYMENT_WEBHOOK_SECRET` | — | Required `X-Webhook-Secret` value for payment webhooks; empty = webhooks refused |
 | `HOLD_DURATION_SECONDS` | `600` | 10 min hold window |
 | `PLAYER_MAX_BOOKING_DAYS_AHEAD` | `14` | |
 | `QR_SCAN_WINDOW_MINUTES` | `30` | |
@@ -260,8 +275,8 @@ Indexes are created automatically on startup (see `app/core/database.py`).
   mode on the same network as the server — no paid provider. Setup, failure
   behaviour and operating notes are in [`SMS_OTP.md`](./SMS_OTP.md). For
   production set `SMS_PROVIDER=smsgate`, `OTP_DEBUG=false` and `AUTH_BYPASS_OTP=false`.
-- **Payment gateways** are stubbed. The webhook endpoints accept the documented
-  body shape but do not verify gateway signatures. `PAYMENT_AUTO_COMPLETE=true`
+- **Payment gateways** are stubbed. The webhook endpoints are guarded only by a
+  shared secret header, not the gateways' own signatures. `PAYMENT_AUTO_COMPLETE=true`
   settles payments immediately so the client's polling flow works in development —
   disable it and wire signature verification before going live.
 - **Booking reminders** ("your slot starts in 1 hour") are not implemented; the

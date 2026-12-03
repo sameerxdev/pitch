@@ -164,8 +164,8 @@ POST /payments/initiate
   └─ return stub payment_url (replace with real gateway call)
 
 Gateway → webhook → POST /payments/webhooks/{provider}
-  ├─ verify signature  ← TODO: per-provider
-  ├─ mark payment.completed
+  ├─ X-Webhook-Secret check  ← interim; replace with per-provider signatures
+  ├─ mark payment.completed  (booking no longer on_hold → flag requires_refund, stop)
   ├─ issue QR token (signed JWT)
   ├─ booking → confirmed
   └─ slot     → booked
@@ -237,7 +237,7 @@ For a real deployment, replace the bind mount with a baked-in image, add a rever
 | A new endpoint | `app/schemas/<area>.py`, `app/api/v1/<area>.py`, and a service in `app/services/`. Register the router in `app/api/v1/router.py`. |
 | A new collection / field | Update indexes in `app/core/database.py`, the relevant service, and the serializer in `app/services/serializers.py`. |
 | Another SMS provider | Add a `_send_via_<name>` branch in `app/services/sms_service.py` and its settings in `config.py`; raise `SmsSendError` on failure. `auth_service` stays unchanged. |
-| Real gateway | Edit `payment_service.initiate_payment` to hit the gateway, and add signature verification inside the two webhook handlers in `app/api/v1/payments.py`. Set `PAYMENT_AUTO_COMPLETE=false`. |
+| Real gateway | Edit `payment_service.initiate_payment` to hit the gateway, and replace `verify_webhook` in `app/api/v1/payments.py` with each provider's signature check. Set `PAYMENT_AUTO_COMPLETE=false`. |
 | An admin capability | `app/services/admin_service.py` + `app/api/v1/admin.py`, guarded by `require_admin`. |
 | A push notification | A `notify_*` coroutine in `app/services/notification_service.py`, fired via `notify_in_background(...)` from wherever the event happens. Add the `type` → screen mapping in the app's `src/utils/notificationRoutes.ts`. |
 | A periodic job | A function taking `db`, called from the loop in `app/services/jobs.py` (see `no_show_service.mark_missed_bookings`). |
