@@ -11,6 +11,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from app.core.config import settings
 from app.core.exceptions import business_rule, forbidden, not_found, validation_error
 from app.core.security import create_qr_token, decode_qr_token, utcnow
+from app.core.timeutils import slot_time
 from app.services import notification_service
 from app.services.serializers import booking_to_out
 from app.utils.ids import to_oid
@@ -203,12 +204,10 @@ async def arrive_booking(
         if stored and stored != qr_token:
             raise business_rule("INVALID_QR_TOKEN", "QR token is invalid.")
 
-    # Time window check
+    # Time window check — slot hours are Pakistan time.
     try:
-        slot_start = datetime.strptime(
-            f"{booking['slot_date']} {booking['start_hour']:02d}:00", "%Y-%m-%d %H:%M"
-        ).replace(tzinfo=timezone.utc)
-    except Exception:
+        slot_start = slot_time(booking["slot_date"], booking["start_hour"])
+    except (KeyError, TypeError, ValueError):
         raise validation_error("Booking slot timing is invalid.")
     now = utcnow()
     delta = abs((now - slot_start).total_seconds()) / 60.0

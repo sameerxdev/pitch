@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from app.core.exceptions import validation_error
+from app.core.timeutils import PKT, PKT_OFFSET  # noqa: F401 — PKT_OFFSET re-exported for owner_service
 
 # Dashboards follow the Pakistan calendar that owners and admins see.
-PKT = timezone(timedelta(hours=5))
-PKT_OFFSET = "+05:00"
 
 
 @dataclass(frozen=True)

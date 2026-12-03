@@ -7,11 +7,12 @@ which skews owner analytics and leaves the slot in `booked` indefinitely.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.security import utcnow
+from app.core.timeutils import PKT, slot_time
 
 logger = logging.getLogger(__name__)
 
@@ -21,19 +22,17 @@ NO_SHOW_GRACE_HOURS = 2
 
 
 def _slot_end(booking: dict) -> datetime | None:
+    # Slot hours are Pakistan time; end_hour of 24 means midnight of the following day.
     try:
-        end_hour = int(booking["end_hour"])
-        day = datetime.strptime(booking["slot_date"], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        return slot_time(booking["slot_date"], booking["end_hour"])
     except (KeyError, TypeError, ValueError):
         return None
-    # end_hour of 24 means midnight of the following day.
-    return day + timedelta(hours=end_hour)
 
 
 async def mark_missed_bookings(db: AsyncIOMotorDatabase) -> int:
     """Flip `confirmed` bookings past their slot end + grace window to `no_show`."""
     now = utcnow()
-    cutoff_date = (now - timedelta(hours=NO_SHOW_GRACE_HOURS)).date().isoformat()
+    cutoff_date = (now - timedelta(hours=NO_SHOW_GRACE_HOURS)).astimezone(PKT).date().isoformat()
     # Date-level prefilter keeps the scan small; the exact hour check follows.
     cursor = db.bookings.find({"status": "confirmed", "slot_date": {"$lte": cutoff_date}})
 
