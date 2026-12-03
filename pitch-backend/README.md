@@ -165,6 +165,8 @@ A background task (see `app/services/jobs.py`) runs every 60 seconds and:
 - Cancels the matching booking with `cancellation_reason = "Hold expired"`
 - Marks `confirmed` bookings as `no_show` once their slot ended more than 2 hours
   ago, so unattended bookings don't sit in `confirmed` forever and distort analytics
+- Sends one "your game starts soon" push for each `confirmed` booking whose slot starts
+  within `REMINDER_LEAD_MINUTES` (Pakistan time); `reminder_sent_at` makes it once-only
 
 ---
 
@@ -268,6 +270,7 @@ POST /api/v1/bookings/{booking_id}/complete
 | `HOLD_DURATION_SECONDS` | `600` | 10 min hold window |
 | `PLAYER_MAX_BOOKING_DAYS_AHEAD` | `14` | |
 | `QR_SCAN_WINDOW_MINUTES` | `30` | |
+| `REMINDER_LEAD_MINUTES` | `60` | "Your game starts soon" push this long before a confirmed slot; `0` disables |
 | `MAX_GROUND_PHOTOS` | `8` | |
 | `MAX_REVIEW_PHOTOS` | `3` | |
 | `MAX_UPLOAD_BYTES` | `5242880` | Per-photo size cap (5 MB) |
@@ -328,5 +331,3 @@ Indexes are created automatically on startup (see `app/core/database.py`).
   shared secret header, not the gateways' own signatures. `PAYMENT_AUTO_COMPLETE=true`
   settles payments immediately so the client's polling flow works in development —
   disable it and wire signature verification before going live.
-- **Booking reminders** ("your slot starts in 1 hour") are not implemented; the
-  push plumbing exists but there's no scheduler for time-based sends.

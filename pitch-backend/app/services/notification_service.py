@@ -138,6 +138,17 @@ async def notify_booking_confirmed(db: AsyncDatabase, booking: dict) -> None:
     )
 
 
+async def notify_booking_reminder(db: AsyncDatabase, booking: dict) -> None:
+    """The slot starts within the hour — remind the player and point them at the QR."""
+    await notify_users(
+        db,
+        [booking["player_id"]],
+        title="Your game starts soon 🏏",
+        body=f"{booking.get('ground_name', 'Your ground')} at {booking.get('start_hour', 0)}:00. Have your QR code ready at the gate.",
+        data={"type": "booking_reminder", "booking_id": str(booking["_id"])},
+    )
+
+
 async def notify_booking_cancelled(db: AsyncDatabase, booking: dict, reason: str) -> None:
     await notify_users(
         db,

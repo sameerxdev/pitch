@@ -1261,6 +1261,7 @@ destination screen (`src/utils/notificationRoutes.ts`).
 | Event | `type` | Audience |
 |-------|--------|----------|
 | Payment cleared, booking confirmed | `booking_confirmed` | Player |
+| Slot starts within the hour (`REMINDER_LEAD_MINUTES`, default 60) | `booking_reminder` | Player |
 | New booking on your ground | `booking_created` | Owner + assigned managers |
 | Booking cancelled | `booking_cancelled` | Player, owner + managers |
 | Booking completed (prompts a review) | `booking_completed` | Player |

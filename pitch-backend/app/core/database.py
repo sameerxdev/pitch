@@ -112,6 +112,7 @@ async def ensure_indexes() -> None:
     await db.bookings.create_index([("player_id", 1), ("created_at", -1)])
     await db.bookings.create_index([("ground_id", 1), ("slot_date", 1), ("status", 1)])
     await db.bookings.create_index("slot_id")
+    await db.bookings.create_index([("status", 1), ("slot_date", 1)])
     # Partial, not sparse: held and hold-expired bookings store qr_token: null,
     # and a sparse unique index still indexes explicit nulls — the second
     # unpaid hold on the platform would hit E11000.

@@ -32,6 +32,7 @@ export function routeForNotification(
 
   switch (type) {
     case "booking_confirmed":
+    case "booking_reminder":
       // The QR is the thing the player needs at the gate.
       return bookingId ? `/(player)/booking/${bookingId}/qr` : "/(player)/bookings";
     case "booking_completed":

@@ -88,6 +88,8 @@ class Settings(BaseSettings):
     HOLD_DURATION_SECONDS: int = 600
     PLAYER_MAX_BOOKING_DAYS_AHEAD: int = 14
     QR_SCAN_WINDOW_MINUTES: int = 30
+    # Push "your game starts soon" this many minutes before the slot; 0 = off.
+    REMINDER_LEAD_MINUTES: int = 60
     MAX_GROUND_PHOTOS: int = 8
     MAX_REVIEW_PHOTOS: int = 3
     # Per-photo cap, and the cap on any request body (8 ground photos + form fields).
