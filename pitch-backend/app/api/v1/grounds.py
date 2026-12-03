@@ -59,6 +59,8 @@ async def list_slots(
     db: AsyncDatabase = Depends(get_db),
     _user: dict = Depends(get_current_user),
 ):
+    # Pending, suspended or inactive grounds are invisible to players.
+    await ground_service.get_ground(db, ground_id, players_only_active=True)
     slots = await slot_service.list_slots(
         db,
         ground_id,
@@ -78,10 +80,9 @@ async def public_reviews(
     db: AsyncDatabase = Depends(get_db),
     _user: dict = Depends(get_current_user),
 ):
-    from app.utils.ids import to_oid
     from app.services.serializers import review_to_out
 
-    gid = to_oid(ground_id)
+    gid = (await ground_service.get_ground(db, ground_id, players_only_active=True))["_id"]
     filt = {"ground_id": gid, "is_visible": True}
     total = await db.reviews.count_documents(filt)
     cursor = db.reviews.find(filt).sort("created_at", -1).skip(offset).limit(limit)

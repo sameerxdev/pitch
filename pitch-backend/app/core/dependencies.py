@@ -60,8 +60,8 @@ async def get_current_user(
     token = credentials.credentials
     try:
         payload = decode_token(token)
-    except jwt.PyJWTError as exc:
-        raise unauthorized(f"Invalid token: {exc.__class__.__name__}")
+    except jwt.PyJWTError:
+        raise unauthorized("Invalid or expired token.")
     if payload.get("type") != "access":
         raise unauthorized("Wrong token type.")
     user_id = payload.get("sub")

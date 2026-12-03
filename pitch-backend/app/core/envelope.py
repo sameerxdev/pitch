@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from pydantic import ValidationError as PydanticValidationError
+
 from app.core.exceptions import AppError
+
+logger = logging.getLogger(__name__)
 
 
 def success(data: Any = None, meta: Optional[dict[str, Any]] = None, status_code: int = 200) -> JSONResponse:
@@ -47,10 +52,22 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException) 
 
 
 async def value_error_handler(request: Request, exc: ValueError) -> JSONResponse:
-    """Domain-level ValueErrors (e.g. a malformed ObjectId) are client errors, not 500s."""
+    """Domain-level ValueErrors (e.g. a malformed ObjectId) are client errors, not 500s.
+
+    The exception text isn't echoed back (it can carry internals or the
+    submitted input); field errors from pydantic models are summarised instead.
+    """
+    details = None
+    if isinstance(exc, PydanticValidationError):
+        details = {}
+        for err in exc.errors(include_input=False, include_url=False):
+            loc = ".".join(str(p) for p in err.get("loc", ())) or "_"
+            details.setdefault(loc, []).append(err.get("msg", "invalid"))
+    else:
+        logger.info("ValueError on %s %s: %s", request.method, request.url.path, exc)
     body = {
         "data": None,
-        "error": {"code": "VALIDATION_ERROR", "message": str(exc) or "Invalid request.", "details": None},
+        "error": {"code": "VALIDATION_ERROR", "message": "Invalid request.", "details": details},
     }
     return JSONResponse(body, status_code=400)
 

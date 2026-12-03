@@ -24,6 +24,7 @@ os.environ.update(
         "PAYMENT_WEBHOOK_SECRET": "test-webhook-secret",
         "PUSH_ENABLED": "false",
         "RATE_LIMIT_ENABLED": "false",
+        "OTP_RESEND_COOLDOWN_SECONDS": "0",
     }
 )
 

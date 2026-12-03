@@ -124,6 +124,19 @@ class Settings(BaseSettings):
                     object.__setattr__(self, name, fallback)
         if not self.is_development and self.JWT_SECRET == self.QR_SECRET:
             raise ValueError("QR_SECRET must differ from JWT_SECRET.")
+        if not self.is_development:
+            unsafe = []
+            if self.AUTH_BYPASS_OTP:
+                unsafe.append("AUTH_BYPASS_OTP=true (anyone can log in as anyone)")
+            if self.OTP_DEBUG:
+                unsafe.append("OTP_DEBUG=true (codes returned in API responses)")
+            if self.SMS_PROVIDER.strip().lower() == "console":
+                unsafe.append("SMS_PROVIDER=console (codes written to logs, no SMS sent)")
+            if unsafe:
+                raise ValueError(
+                    f"Refusing to start with APP_ENV={self.APP_ENV!r} and development-only settings: "
+                    + "; ".join(unsafe)
+                )
         return self
 
     @property
