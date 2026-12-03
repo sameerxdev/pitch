@@ -15,13 +15,31 @@ Self-hosted backend for the **PITCH** mobile app. Implements the contract docume
 ```bash
 cd pitch-backend
 cp .env.example .env
+# Fill in MONGO_ROOT_PASSWORD and MONGO_APP_PASSWORD (compose refuses to start without them):
+python -c "import secrets; print(secrets.token_urlsafe(32))"
 docker compose up --build
 ```
 
 This starts:
 
-- `pitch-api`  → FastAPI on `:8000`
-- `pitch-mongo` → MongoDB on `:27017`
+- `pitch-api`  → FastAPI on `:8000` (all interfaces by default so phones on the LAN can
+  reach it; set `API_BIND=127.0.0.1` in production behind the HTTPS proxy)
+- `pitch-mongo` → MongoDB with authentication, reachable only from this machine on
+  `127.0.0.1:27017`. On first start it creates the root user and a least-privilege
+  `MONGO_APP_USERNAME` (readWrite on `MONGO_DB` only) that the API connects with
+  (`docker/mongo-init/01-create-app-user.js`).
+
+**Existing database volume (created before auth was added):** the init script only
+runs on an empty volume. Either reset it in development (`docker compose down -v`, then
+re-seed), or create the users once on the existing data — while no users exist MongoDB
+allows this from inside the container:
+
+```bash
+docker compose exec mongo mongosh admin --eval \
+  'db.createUser({user: process.env.MONGO_INITDB_ROOT_USERNAME, pwd: process.env.MONGO_INITDB_ROOT_PASSWORD, roles: ["root"]})'
+docker compose exec mongo sh -c 'mongosh -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" \
+  --authenticationDatabase admin /docker-entrypoint-initdb.d/01-create-app-user.js'
+```
 
 Health check:
 
@@ -98,8 +116,9 @@ admin app's **Users** tab (`PATCH /admin/users/{id}` with `{"role": "ground_owne
 To bootstrap the very first `admin` on a fresh deployment, promote a user via Mongo:
 
 ```bash
-docker compose exec mongo mongosh pitch \
-  --eval 'db.users.updateOne({ phone: "+923001234567" }, { $set: { role: "admin" } })'
+docker compose exec mongo sh -c 'mongosh -u "$MONGO_APP_USERNAME" -p "$MONGO_APP_PASSWORD" \
+  --authenticationDatabase "$MONGO_DB" "$MONGO_DB" \
+  --eval "db.users.updateOne({ phone: \"+923001234567\" }, { \$set: { role: \"admin\" } })"'
 ```
 
 The dev seed (`python -m app.seed`) already creates one at `+923000000001`.
