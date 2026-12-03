@@ -277,6 +277,7 @@ POST /api/v1/bookings/{booking_id}/complete
 | `PUSH_ENABLED` | `true` | Send pushes via Expo's push service |
 | `EXPO_PUSH_URL` | `https://exp.host/--/api/v2/push/send` | Expo push endpoint |
 | `PUSH_TIMEOUT_SECONDS` | `8` | Per-request timeout for push sends |
+| `EXPO_ACCESS_TOKEN` | — | Expo "enhanced push security" token; when enabled in the Expo project only our server can push to PITCH devices |
 
 ---
 

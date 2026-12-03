@@ -103,6 +103,9 @@ class Settings(BaseSettings):
     PUSH_ENABLED: bool = True
     EXPO_PUSH_URL: str = "https://exp.host/--/api/v2/push/send"
     PUSH_TIMEOUT_SECONDS: float = 8.0
+    # Expo access token for "enhanced push security" (expo.dev -> project ->
+    # Credentials -> Access token). When set, Expo refuses pushes without it.
+    EXPO_ACCESS_TOKEN: str = ""
 
     @property
     def is_development(self) -> bool:

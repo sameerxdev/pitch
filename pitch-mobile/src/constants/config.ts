@@ -1,6 +1,16 @@
+const API_BASE_URL =
+  process.env.EXPO_PUBLIC_API_BASE_URL ?? (__DEV__ ? "http://localhost:8000/api/v1" : "");
+
+// Release builds must talk to the API over HTTPS: tokens, phone numbers and QR
+// passes travel on every request. Fail at startup instead of leaking them.
+if (!__DEV__ && !API_BASE_URL.startsWith("https://")) {
+  throw new Error(
+    "EXPO_PUBLIC_API_BASE_URL must be an https:// URL in release builds (set it in eas.json).",
+  );
+}
+
 export const Config = {
-  API_BASE_URL:
-    process.env.EXPO_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api/v1",
+  API_BASE_URL,
   QR_SCAN_WINDOW_MINUTES: 30,
   HOLD_DURATION_SECONDS: 600,
   OTP_RESEND_COOLDOWN_SECONDS: 30,

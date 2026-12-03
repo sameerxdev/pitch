@@ -94,10 +94,14 @@ export function getApiErrorCode(error: unknown): string | null {
 export function getApiErrorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
     if (error.code === "ECONNABORTED" || error.message.includes("timeout")) {
-      return "Cannot reach the server. Check Wi‑Fi and that EXPO_PUBLIC_API_BASE_URL matches your PC IP (see Metro QR URL).";
+      return __DEV__
+        ? "Cannot reach the server. Check Wi‑Fi and that EXPO_PUBLIC_API_BASE_URL matches your PC IP (see Metro QR URL)."
+        : "The server is taking too long to respond. Check your connection and try again.";
     }
     if (error.message === "Network Error" || !error.response) {
-      return "Network error. Use the same Wi‑Fi as your dev machine and update the API URL in .env.";
+      return __DEV__
+        ? "Network error. Use the same Wi‑Fi as your dev machine and update the API URL in .env."
+        : "No connection. Check your internet and try again.";
     }
     return (
       (error.response?.data as { error?: { message?: string } })?.error

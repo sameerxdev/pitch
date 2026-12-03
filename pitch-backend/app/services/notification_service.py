@@ -30,6 +30,15 @@ def _is_expo_token(token: Optional[str]) -> bool:
     return bool(token) and token.startswith(_EXPO_PREFIXES)
 
 
+def _push_headers() -> dict:
+    headers = {"accept": "application/json", "content-type": "application/json"}
+    # With "enhanced push security" on in the Expo project, only requests that
+    # carry this token can push to our users' devices.
+    if settings.EXPO_ACCESS_TOKEN:
+        headers["authorization"] = f"Bearer {settings.EXPO_ACCESS_TOKEN}"
+    return headers
+
+
 async def _post_messages(messages: list[dict[str, Any]]) -> None:
     if not messages:
         return
@@ -38,7 +47,7 @@ async def _post_messages(messages: list[dict[str, Any]]) -> None:
             response = await client.post(
                 settings.EXPO_PUSH_URL,
                 json=messages,
-                headers={"accept": "application/json", "content-type": "application/json"},
+                headers=_push_headers(),
             )
         if response.status_code >= 400:
             logger.warning("Expo push rejected (%s): %s", response.status_code, response.text[:500])
