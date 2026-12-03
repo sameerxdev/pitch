@@ -149,7 +149,10 @@ booking.arrived    ─ POST /bookings/{id}/complete ─►  booking.completed (r
 booking.*          ─ DELETE /bookings/{id} ──────►  booking.cancelled  +  slot.available
 ```
 
-The hold is atomic: `update_one({status: "available"})` flips to `on_hold` and the `modified_count` decides success. A duplicate hold attempt loses the race cleanly with `SLOT_NOT_AVAILABLE`.
+The hold is atomic: `update_one({status: "available"})` flips to `on_hold` and the `modified_count` decides success. A duplicate hold attempt loses the race cleanly with `SLOT_NOT_AVAILABLE`. The slot stores `active_booking_id` (the booking id is generated before the hold), so later steps act on exactly that booking.
+
+Every later transition is a conditional update on the expected state, checked via `modified_count`:
+payment completion claims the slot only while `status: on_hold` **and** `active_booking_id` is this booking, then moves the booking `on_hold → confirmed` (otherwise the payment is flagged `requires_refund`); cancel only from `on_hold|confirmed`; arrive only from `confirmed`; complete only from `arrived`; managers/owners can't change the status of a held or booked slot; and slot templates (`apply`) never overwrite a held/booked slot. So a hold that expires, is cancelled or is paid twice can never leave two players confirmed for one slot.
 
 A background loop in `app/services/jobs.py` runs every 60 s, releases expired holds, and cancels the matching booking with `cancellation_reason = "Hold expired"`.
 

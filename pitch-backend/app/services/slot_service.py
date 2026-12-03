@@ -5,9 +5,10 @@ from typing import Optional
 
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.errors import DuplicateKeyError
 
 from app.core.config import settings
-from app.core.exceptions import business_rule, not_found, validation_error
+from app.core.exceptions import business_rule, conflict, not_found, validation_error
 from app.core.security import utcnow
 from app.core.timeutils import now_pkt, today_pkt
 from app.schemas.slot import ApplySlotsBody, UpdateSlotBody
@@ -74,18 +75,23 @@ async def update_slot(
     if not slot:
         raise not_found("Slot not found.")
     update = {}
-    if body.status is not None:
+    if body.status is not None and body.status != slot.get("status"):
         if slot.get("status") == "booked":
             raise business_rule("SLOT_BOOKED", "Cannot change status of a booked slot.")
-        if body.status == "blocked" and slot.get("status") == "on_hold":
-            raise business_rule("SLOT_ON_HOLD", "Cannot block a slot currently on hold.")
+        if slot.get("status") == "on_hold":
+            # A player is paying for it right now; releasing it would let a second
+            # player hold (and pay for) the same slot.
+            raise business_rule("SLOT_ON_HOLD", "A player is holding this slot. Try again in a few minutes.")
         update["status"] = body.status
     if body.price is not None:
         update["price"] = body.price
     if not update:
         return slot_to_out(slot)
     update["updated_at"] = utcnow()
-    await db.slots.update_one({"_id": slot["_id"]}, {"$set": update})
+    # Conditional on the status we read, so a hold that lands in between isn't overwritten.
+    result = await db.slots.update_one({"_id": slot["_id"], "status": slot.get("status")}, {"$set": update})
+    if result.matched_count == 0:
+        raise conflict("SLOT_CHANGED", "This slot was just booked or held. Refresh and try again.")
     slot = await db.slots.find_one({"_id": slot["_id"]})
     return slot_to_out(slot)
 
@@ -162,17 +168,34 @@ async def apply_slots(
                 "end_hour": tpl.end_hour,
                 "rate_type": tpl.rate_type,
                 "price": price,
-                "status": existing.get("status", "available") if existing else "available",
-                "hold_expires_at": None,
                 "updated_at": now,
             }
-            if not existing:
-                doc["created_at"] = now
-            await db.slots.update_one(
-                {"ground_id": gid, "date": date_str, "start_hour": tpl.start_hour},
-                {"$set": doc},
-                upsert=True,
-            )
+            # Never touch a slot that is (or just became) held or booked: the filter
+            # excludes them, and an upsert colliding with one hits the unique index.
+            try:
+                await db.slots.update_one(
+                    {
+                        "ground_id": gid,
+                        "date": date_str,
+                        "start_hour": tpl.start_hour,
+                        "status": {"$nin": ["booked", "on_hold"]},
+                    },
+                    {
+                        "$set": doc,
+                        "$setOnInsert": {"status": "available", "hold_expires_at": None, "created_at": now},
+                    },
+                    upsert=True,
+                )
+            except DuplicateKeyError:
+                skipped.append({
+                    "date": date_str,
+                    "start_hour": tpl.start_hour,
+                    "end_hour": tpl.end_hour,
+                    "reason": "on_hold",
+                    "conflict_start_hour": tpl.start_hour,
+                    "conflict_end_hour": tpl.end_hour,
+                })
+                continue
             total_upserted += 1
             day_slots = [s for s in day_slots if s["start_hour"] != tpl.start_hour]
             day_slots.append({"start_hour": tpl.start_hour, "end_hour": tpl.end_hour})
@@ -188,24 +211,24 @@ async def apply_slots(
 async def release_expired_holds(db: AsyncIOMotorDatabase) -> int:
     """Release any on_hold slots whose hold_expires_at has passed; cancel the associated bookings."""
     now = utcnow()
+    expired_cancel = {"$set": {"status": "cancelled", "cancelled_at": now, "cancellation_reason": "Hold expired"}}
     expired = db.slots.find(
         {"status": "on_hold", "hold_expires_at": {"$lt": now}}
     )
     released = 0
     async for slot in expired:
-        await db.slots.update_one(
-            {"_id": slot["_id"], "status": "on_hold"},
-            {"$set": {"status": "available", "hold_expires_at": None}},
+        result = await db.slots.update_one(
+            {"_id": slot["_id"], "status": "on_hold", "hold_expires_at": {"$lt": now}},
+            {"$set": {"status": "available", "hold_expires_at": None, "active_booking_id": None}},
         )
-        await db.bookings.update_many(
-            {"slot_id": slot["_id"], "status": "on_hold"},
-            {
-                "$set": {
-                    "status": "cancelled",
-                    "cancelled_at": now,
-                    "cancellation_reason": "Hold expired",
-                }
-            },
-        )
+        if result.modified_count == 0:
+            continue  # paid or released concurrently
+        if slot.get("active_booking_id"):
+            await db.bookings.update_one({"_id": slot["active_booking_id"], "status": "on_hold"}, expired_cancel)
+        else:  # holds created before active_booking_id existed
+            await db.bookings.update_many({"slot_id": slot["_id"], "status": "on_hold"}, expired_cancel)
         released += 1
+    # Any hold left behind without its slot (shouldn't happen, but never let a
+    # stale hold stay payable forever).
+    await db.bookings.update_many({"status": "on_hold", "hold_expires_at": {"$lt": now}}, expired_cancel)
     return released

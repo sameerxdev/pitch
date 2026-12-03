@@ -49,10 +49,19 @@ async def create_booking(db: AsyncIOMotorDatabase, player: dict, slot_id: str, g
     now = utcnow()
     hold_expires = now + timedelta(seconds=settings.HOLD_DURATION_SECONDS)
 
-    # Atomic hold: only if slot is currently available.
+    # Atomic hold: only if slot is currently available. The slot records which
+    # booking holds it, so payment and expiry act on exactly that booking.
+    booking_id = ObjectId()
     update_result = await db.slots.update_one(
         {"_id": sid, "status": "available"},
-        {"$set": {"status": "on_hold", "hold_expires_at": hold_expires, "updated_at": now}},
+        {
+            "$set": {
+                "status": "on_hold",
+                "hold_expires_at": hold_expires,
+                "active_booking_id": booking_id,
+                "updated_at": now,
+            }
+        },
     )
     if update_result.modified_count == 0:
         raise business_rule("SLOT_NOT_AVAILABLE", "This slot is no longer available.")
@@ -61,6 +70,7 @@ async def create_booking(db: AsyncIOMotorDatabase, player: dict, slot_id: str, g
     advance_amount = calculate_advance(total_price, int(ground.get("advance_percent", 20)))
 
     booking_doc = {
+        "_id": booking_id,
         "slot_id": sid,
         "player_id": player["_id"],
         "player_name": player.get("full_name"),
@@ -148,14 +158,20 @@ async def cancel_booking(db: AsyncIOMotorDatabase, player: dict, booking_id: str
     # The cancellation-policy cutoff (sc-57) will tighten this further.
     if slot_time(booking["slot_date"], booking["start_hour"]) <= now:
         raise business_rule("CANCEL_NOT_ALLOWED", "This slot has already started and can no longer be cancelled.")
-    await db.bookings.update_one(
-        {"_id": booking["_id"]},
+    result = await db.bookings.update_one(
+        {"_id": booking["_id"], "status": {"$in": ["on_hold", "confirmed"]}},
         {"$set": {"status": "cancelled", "cancelled_at": now, "cancellation_reason": "Cancelled by player"}},
     )
-    # Release slot
+    if result.modified_count == 0:
+        raise business_rule("CANCEL_NOT_ALLOWED", "This booking just changed. Refresh and try again.")
+    # Release the slot only if it is still held/booked by this booking.
     await db.slots.update_one(
-        {"_id": booking["slot_id"], "status": {"$in": ["on_hold", "booked"]}},
-        {"$set": {"status": "available", "hold_expires_at": None}},
+        {
+            "_id": booking["slot_id"],
+            "status": {"$in": ["on_hold", "booked"]},
+            "active_booking_id": {"$in": [booking["_id"], None]},
+        },
+        {"$set": {"status": "available", "hold_expires_at": None, "active_booking_id": None}},
     )
     # Refund logic: mark completed payments as refunded (gateway refund out of scope).
     await db.payments.update_many(
@@ -222,10 +238,12 @@ async def arrive_booking(
             f"Outside ±{settings.QR_SCAN_WINDOW_MINUTES} minute window for slot start.",
         )
 
-    await db.bookings.update_one(
-        {"_id": booking["_id"]},
+    result = await db.bookings.update_one(
+        {"_id": booking["_id"], "status": "confirmed"},
         {"$set": {"status": "arrived", "arrived_at": now, "updated_at": now}},
     )
+    if result.modified_count == 0:
+        raise business_rule("INVALID_BOOKING_STATE", "This booking just changed. Refresh and try again.")
     booking = await db.bookings.find_one({"_id": booking["_id"]})
     return booking_to_out(booking)
 
@@ -252,8 +270,8 @@ async def complete_booking(
             "Booking must be in 'arrived' state before completion.",
         )
     now = utcnow()
-    await db.bookings.update_one(
-        {"_id": booking["_id"]},
+    result = await db.bookings.update_one(
+        {"_id": booking["_id"], "status": "arrived"},
         {
             "$set": {
                 "status": "completed",
@@ -263,6 +281,8 @@ async def complete_booking(
             }
         },
     )
+    if result.modified_count == 0:
+        raise business_rule("INVALID_BOOKING_STATE", "This booking just changed. Refresh and try again.")
     booking = await db.bookings.find_one({"_id": booking["_id"]})
     notification_service.notify_in_background(
         notification_service.notify_booking_completed(db, booking)

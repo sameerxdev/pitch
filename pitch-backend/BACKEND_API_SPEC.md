@@ -492,12 +492,18 @@ Use `date` **or** `from`+`to`.
 | `payment_url` | string | Redirect / deep link to wallet |
 | `payment_id` | string | Internal payment record ID |
 
+Refused with `422 HOLD_EXPIRED` once the booking's `hold_expires_at` has passed.
+
 **After gateway success (webhook):**
 
 - Payment `status = completed`
 - Booking `status = confirmed`
 - Generate `qr_code` token (signed JWT or opaque token)
 - Slot `status = booked`
+
+The slot is claimed only if it is still on hold *for this booking*, and the booking only moves
+from `on_hold`. If the hold was released (expired, cancelled, slot re-held by someone else),
+the booking is not confirmed and the payment is flagged `requires_refund`.
 - Clear hold
 
 **Client polling (implement):**
@@ -724,7 +730,9 @@ Same shape as §3.3; managers see all dates (including past for operations).
 
 **Rules:**
 
-- Cannot block `booked` slots.
+- Cannot change the status of a `booked` slot (`422 SLOT_BOOKED`) or of an `on_hold` slot
+  while a player is paying for it (`422 SLOT_ON_HOLD`). Price can still change.
+- If the slot is held or booked between reading and saving, `409 SLOT_CHANGED`.
 - Cannot change times of booked slots without admin override.
 
 ---
