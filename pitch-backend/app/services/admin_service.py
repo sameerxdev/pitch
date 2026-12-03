@@ -84,7 +84,8 @@ async def set_ground_status(
     if not ground:
         raise not_found("Ground not found.")
 
-    update = {"status": status, "updated_at": utcnow()}
+    # An admin decision always overrides an owner's own pause.
+    update = {"status": status, "paused_by_owner": False, "updated_at": utcnow()}
     if status == "active":
         update["verified_at"] = utcnow()
         update["rejection_reason"] = None

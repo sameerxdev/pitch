@@ -7,7 +7,7 @@ from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.database import to_geojson
-from app.core.exceptions import forbidden, not_found
+from app.core.exceptions import business_rule, forbidden, not_found
 from app.core.security import utcnow
 from app.services.serializers import ground_to_out, review_to_out
 from app.utils.ids import to_oid
@@ -142,6 +142,37 @@ async def create_ground(db: AsyncIOMotorDatabase, owner_id: ObjectId, body: dict
     return ground_to_out(doc)
 
 
+def _owner_status_change(ground: dict, activate: bool) -> dict:
+    """Fields to set when an owner pauses or resumes their ground.
+
+    Owners may only pause an active ground and resume a ground *they* paused.
+    Verification, rejection and suspension are admin decisions: a pending,
+    suspended or admin-deactivated ground can't be switched on by its owner.
+    `paused_by_owner` is what tells an owner's pause apart from an admin's
+    `inactive`, since both share the status value.
+    """
+    status = ground.get("status")
+    if not activate:
+        if status == "inactive" and ground.get("paused_by_owner"):
+            return {}
+        if status != "active":
+            raise business_rule("GROUND_STATUS_LOCKED", f"A {status} ground can't be deactivated by its owner.")
+        return {"status": "inactive", "paused_by_owner": True}
+
+    if status == "active":
+        return {}
+    if status == "inactive" and ground.get("paused_by_owner") and ground.get("verified_at"):
+        return {"status": "active", "paused_by_owner": False}
+    messages = {
+        "pending_verification": "This ground is waiting for admin verification.",
+        "suspended": "This ground was suspended by an administrator. Contact support to restore it.",
+    }
+    raise business_rule(
+        "GROUND_STATUS_LOCKED",
+        messages.get(status, "This ground was deactivated by an administrator. Contact support to restore it."),
+    )
+
+
 async def update_ground(
     db: AsyncIOMotorDatabase,
     owner_id: ObjectId,
@@ -152,11 +183,7 @@ async def update_ground(
     ground = await assert_owner(db, ground_id, owner_id)
     update: dict = {k: v for k, v in update_fields.items() if v is not None and k != "is_active"}
     if "is_active" in update_fields and update_fields["is_active"] is not None:
-        if ground.get("status") == "pending_verification" and update_fields["is_active"]:
-            # Owner cannot self-activate before admin verification.
-            pass
-        else:
-            update["status"] = "active" if update_fields["is_active"] else "inactive"
+        update.update(_owner_status_change(ground, bool(update_fields["is_active"])))
     if photos:
         update["photos"] = ground.get("photos", []) + photos
     # Keep the GeoJSON mirror in step whenever either coordinate moves.

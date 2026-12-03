@@ -936,7 +936,11 @@ Same shape as §3.3; managers see all dates (including past for operations).
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `is_active` | boolean | Maps to `active` / `inactive` status |
+| `is_active` | boolean | Owner pause/resume: `false` pauses an `active` ground; `true` resumes only a ground the owner paused |
+
+**Rules:** verification, rejection and suspension are admin decisions. A `pending_verification`,
+`suspended` or admin-deactivated ground can't be switched on (or off) by its owner →
+`422 GROUND_STATUS_LOCKED`. Any admin status change clears the owner's pause.
 
 **Response `data`:** Ground
 
