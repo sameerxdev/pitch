@@ -16,12 +16,16 @@ interface RetryableRequest extends InternalAxiosRequestConfig {
   _retry?: boolean;
 }
 
-apiClient.interceptors.request.use(async (config) => {
-  const path = config.url ?? "";
-  const isAuthRoute =
-    path.startsWith("/auth/") || path.includes("/auth/");
+// Exactly these routes are called without an access token. Everything else,
+// including /auth/logout, sends one.
+const UNAUTHENTICATED_ROUTES = new Set(["/auth/request-otp", "/auth/verify-otp", "/auth/refresh"]);
 
-  if (!isAuthRoute) {
+function routePath(url: string | undefined): string {
+  return (url ?? "").split("?")[0].replace(/\/+$/, "");
+}
+
+apiClient.interceptors.request.use(async (config) => {
+  if (!UNAUTHENTICATED_ROUTES.has(routePath(config.url))) {
     const token = await SecureStore.getItemAsync("access_token");
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
@@ -30,32 +34,46 @@ apiClient.interceptors.request.use(async (config) => {
   return config;
 });
 
+// One refresh at a time: concurrent 401s all wait for the same rotation instead
+// of each spending the (single-use) refresh token and logging the user out.
+let refreshInFlight: Promise<string> | null = null;
+
+async function refreshAccessToken(): Promise<string> {
+  const refreshToken = await SecureStore.getItemAsync("refresh_token");
+  if (!refreshToken) throw new Error("No refresh token");
+  const { data: envelope } = await axios.post<{
+    data: { access_token: string; refresh_token: string };
+  }>(`${Config.API_BASE_URL}/auth/refresh`, { refresh_token: refreshToken });
+  const { access_token, refresh_token } = envelope.data;
+  await SecureStore.setItemAsync("access_token", access_token);
+  await SecureStore.setItemAsync("refresh_token", refresh_token);
+  return access_token;
+}
+
 apiClient.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
-    const originalRequest = error.config as RetryableRequest;
+    const originalRequest = error.config as RetryableRequest | undefined;
+    const path = routePath(originalRequest?.url);
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (
+      originalRequest &&
+      error.response?.status === 401 &&
+      !originalRequest._retry &&
+      !UNAUTHENTICATED_ROUTES.has(path) &&
+      path !== "/auth/logout"
+    ) {
       originalRequest._retry = true;
       try {
-        const refreshToken = await SecureStore.getItemAsync("refresh_token");
-        if (!refreshToken) throw new Error("No refresh token");
-
-        const { data: envelope } = await axios.post<{
-          data: { access_token: string; refresh_token: string };
-        }>(`${Config.API_BASE_URL}/auth/refresh`, {
-          refresh_token: refreshToken,
+        refreshInFlight ??= refreshAccessToken().finally(() => {
+          refreshInFlight = null;
         });
-
-        const { access_token, refresh_token } = envelope.data;
-        await SecureStore.setItemAsync("access_token", access_token);
-        await SecureStore.setItemAsync("refresh_token", refresh_token);
-
-        originalRequest.headers.Authorization = `Bearer ${access_token}`;
+        const accessToken = await refreshInFlight;
+        originalRequest.headers.Authorization = `Bearer ${accessToken}`;
         return apiClient(originalRequest);
       } catch {
         const { useAuthStore } = await import("@/stores/authStore");
-        useAuthStore.getState().logout();
+        await useAuthStore.getState().logout();
       }
     }
 

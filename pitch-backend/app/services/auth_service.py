@@ -204,16 +204,27 @@ async def refresh_tokens(db: AsyncDatabase, refresh_token: str) -> dict:
     if not user_id:
         raise unauthorized("Refresh token missing subject.")
     token_hash = hash_secret(refresh_token)
-    record = await db.refresh_tokens.find_one({"token_hash": token_hash})
+    # Rotate atomically: only one request can ever spend a given refresh token.
+    record = await db.refresh_tokens.find_one_and_delete({"token_hash": token_hash})
     if not record:
+        # Correctly signed but unknown: it was already rotated or revoked. If
+        # someone is replaying a stolen token, end every session of this user.
+        logger.warning("Refresh token reuse for user %s; revoking all sessions", user_id)
+        await db.refresh_tokens.delete_many({"user_id": to_oid(user_id)})
         raise unauthorized("Refresh token has been revoked.")
-    # rotate
-    await db.refresh_tokens.delete_one({"_id": record["_id"]})
+    user = await db.users.find_one({"_id": record["user_id"]})
+    if not user or user.get("deleted_at"):
+        raise unauthorized("User no longer exists.")
+    if user.get("is_suspended"):
+        raise forbidden("This account has been suspended. Contact support.")
     return await _issue_tokens(db, user_id)
 
 
 async def logout(db: AsyncDatabase, user_id: str, refresh_token: Optional[str] = None) -> None:
+    uid = to_oid(user_id)
     if refresh_token:
-        await db.refresh_tokens.delete_one({"token_hash": hash_secret(refresh_token)})
+        await db.refresh_tokens.delete_one({"token_hash": hash_secret(refresh_token), "user_id": uid})
     else:
-        await db.refresh_tokens.delete_many({"user_id": to_oid(user_id)})
+        await db.refresh_tokens.delete_many({"user_id": uid})
+    # Stop pushes (booking details, QR codes) reaching a logged-out device.
+    await db.users.update_one({"_id": uid}, {"$set": {"fcm_token": None}})

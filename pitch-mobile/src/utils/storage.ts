@@ -2,12 +2,36 @@ import * as SecureStore from "expo-secure-store";
 import type { CachedQR } from "@/api/types";
 
 const QR_CACHE_PREFIX = "qr_cache_";
+// SecureStore can't list keys, so remember which QR entries exist for logout.
+const QR_CACHE_INDEX = "qr_cache_index";
+
+async function readQrIndex(): Promise<string[]> {
+  try {
+    const raw = await SecureStore.getItemAsync(QR_CACHE_INDEX);
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 export async function cacheQR(bookingId: string, data: CachedQR): Promise<void> {
   await SecureStore.setItemAsync(
     `${QR_CACHE_PREFIX}${bookingId}`,
     JSON.stringify(data)
   );
+  const index = await readQrIndex();
+  if (!index.includes(bookingId)) {
+    await SecureStore.setItemAsync(QR_CACHE_INDEX, JSON.stringify([...index, bookingId]));
+  }
+}
+
+/** Removes every cached QR pass (called when the session ends). */
+export async function clearCachedQRs(): Promise<void> {
+  const index = await readQrIndex();
+  await Promise.all(
+    index.map((id) => SecureStore.deleteItemAsync(`${QR_CACHE_PREFIX}${id}`).catch(() => null)),
+  );
+  await SecureStore.deleteItemAsync(QR_CACHE_INDEX).catch(() => null);
 }
 
 export async function getCachedQR(bookingId: string): Promise<CachedQR | null> {

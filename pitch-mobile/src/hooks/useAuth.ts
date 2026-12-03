@@ -38,28 +38,25 @@ export function useUpdateMe() {
 }
 
 export function useLogout() {
-  const { logout: clearLocal } = useAuthStore();
-  const queryClient = useQueryClient();
+  const { logout: clearSession } = useAuthStore();
   return useMutation({
     mutationFn: async () => {
       try {
+        // Revokes the refresh token and stops pushes to this device server-side.
         await apiLogout();
       } finally {
-        await clearLocal();
-        queryClient.clear();
+        await clearSession();
       }
     },
   });
 }
 
 export function useDeleteAccount() {
-  const { logout: clearLocal } = useAuthStore();
-  const queryClient = useQueryClient();
+  const { logout: clearSession } = useAuthStore();
   return useMutation({
     mutationFn: async () => {
       await deleteAccount();
-      await clearLocal();
-      queryClient.clear();
+      await clearSession();
     },
   });
 }
