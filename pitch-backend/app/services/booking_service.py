@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Optional
 
 import jwt
@@ -11,7 +11,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from app.core.config import settings
 from app.core.exceptions import business_rule, forbidden, not_found, validation_error
 from app.core.security import create_qr_token, decode_qr_token, utcnow
-from app.core.timeutils import slot_time
+from app.core.timeutils import slot_time, today_pkt
 from app.services import notification_service
 from app.services.serializers import booking_to_out
 from app.utils.ids import to_oid
@@ -35,10 +35,11 @@ async def create_booking(db: AsyncIOMotorDatabase, player: dict, slot_id: str, g
     if not ground:
         raise business_rule("GROUND_INACTIVE", "Ground is not available for bookings.")
 
-    today = datetime.now(tz=timezone.utc).date()
+    # Slot dates and hours are Pakistan time.
+    today = today_pkt()
     slot_date = datetime.strptime(slot["date"], "%Y-%m-%d").date()
-    if slot_date < today:
-        raise business_rule("BOOKING_WINDOW_EXCEEDED", "Slot date is in the past.")
+    if slot_time(slot["date"], slot["start_hour"]) <= utcnow():
+        raise business_rule("BOOKING_WINDOW_EXCEEDED", "This slot has already started.")
     if (slot_date - today).days > settings.PLAYER_MAX_BOOKING_DAYS_AHEAD:
         raise business_rule(
             "BOOKING_WINDOW_EXCEEDED",

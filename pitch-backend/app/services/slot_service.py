@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from bson import ObjectId
@@ -9,6 +9,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from app.core.config import settings
 from app.core.exceptions import business_rule, not_found, validation_error
 from app.core.security import utcnow
+from app.core.timeutils import now_pkt, today_pkt
 from app.schemas.slot import ApplySlotsBody, UpdateSlotBody
 from app.services.serializers import slot_to_out
 from app.utils.ids import to_oid
@@ -16,10 +17,6 @@ from app.utils.ids import to_oid
 
 def _parse_date(value: str) -> date:
     return datetime.strptime(value, "%Y-%m-%d").date()
-
-
-def _today_utc() -> date:
-    return datetime.now(tz=timezone.utc).date()
 
 
 async def list_slots(
@@ -41,7 +38,7 @@ async def list_slots(
         filt["date"] = {"$gte": from_date}
 
     if player_window:
-        today = _today_utc()
+        today = today_pkt()
         window_end = today + timedelta(days=settings.PLAYER_MAX_BOOKING_DAYS_AHEAD)
         existing_dates = filt.get("date")
         constraint = {"$gte": today.isoformat(), "$lte": window_end.isoformat()}
@@ -58,8 +55,13 @@ async def list_slots(
             filt["date"] = constraint
 
     cursor = db.slots.find(filt).sort([("date", 1), ("start_hour", 1)])
-    docs = [slot_to_out(d) async for d in cursor]
-    return docs
+    docs = [d async for d in cursor]
+    if player_window:
+        # Players never see today's slots that have already started (Pakistan time).
+        now = now_pkt()
+        today_str = now.date().isoformat()
+        docs = [d for d in docs if not (d["date"] == today_str and d["start_hour"] <= now.hour)]
+    return [slot_to_out(d) for d in docs]
 
 
 async def update_slot(
@@ -94,7 +96,7 @@ async def apply_slots(
     body: ApplySlotsBody,
 ) -> dict:
     gid = to_oid(ground_id)
-    today = _today_utc()
+    today = today_pkt()
     from_d = _parse_date(body.from_date)
     to_d = _parse_date(body.to_date)
     if to_d < from_d:

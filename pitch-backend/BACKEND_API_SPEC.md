@@ -415,7 +415,7 @@ Use `date` **or** `from`+`to`.
 |------|------|
 | `SLOT_NOT_AVAILABLE` | Booked/blocked/hold |
 | `HOLD_EXPIRED` | Race on hold |
-| `BOOKING_WINDOW_EXCEEDED` | Date > 14 days ahead |
+| `BOOKING_WINDOW_EXCEEDED` | Date > 14 days ahead, or the slot has already started (Pakistan time) |
 
 ---
 
