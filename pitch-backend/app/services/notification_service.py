@@ -156,13 +156,13 @@ async def notify_booking_completed(db: AsyncDatabase, booking: dict) -> None:
     )
 
 
-async def notify_manager_assigned(db: AsyncDatabase, manager_id: ObjectId, ground_name: str) -> None:
+async def notify_manager_invited(db: AsyncDatabase, manager_id: ObjectId, ground_name: str) -> None:
     await notify_users(
         db,
         [manager_id],
-        title="You're now a ground manager",
-        body=f"You've been assigned to {ground_name}. Log in to manage bookings.",
-        data={"type": "manager_assigned"},
+        title="Manager invite",
+        body=f"You've been invited to manage {ground_name}. Open PITCH to accept or decline.",
+        data={"type": "manager_invite"},
     )
 
 

@@ -458,7 +458,8 @@ def build_assignments(grounds: dict[str, dict], users: dict[str, dict], managers
                 # A phone with no account yet is an invite waiting on signup.
                 "manager_id": user["_id"] if user else None,
                 "manager_phone": user["phone"] if user else ref,
-                "is_active": True,
+                "status": "active" if user else "pending",
+                "is_active": bool(user),
                 "assigned_at": assigned,
                 "created_at": assigned,
             })
@@ -472,6 +473,7 @@ def build_assignments(grounds: dict[str, dict], users: dict[str, dict], managers
         "ground_id": gulshan["_id"],
         "manager_id": rizwan["_id"],
         "manager_phone": rizwan["phone"],
+        "status": "removed",
         "is_active": False,
         "assigned_at": assigned,
         "created_at": assigned,

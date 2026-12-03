@@ -1002,22 +1002,41 @@ identical.
 |-------|------|----------|
 | `phone` | string | Yes, E.164 |
 
-**Behavior:**
+**Behavior:** an assignment is an **invite** the invited person must accept (no one's
+role changes without their consent).
 
-- If a user with that phone exists, they're assigned and promoted to `manager`.
-- If not, the row is stored against the phone alone (`manager_id: null`,
-  `is_pending_signup: true`) and resolves to a real user on their first OTP login.
-  Several such invites can coexist on one ground.
-- Re-assigning an already-active phone returns `409 MANAGER_ALREADY_ASSIGNED`.
+- Only grounds that an admin has approved (`active`, verified) can invite;
+  otherwise `422 GROUND_NOT_VERIFIED`. Owner/admin phones → `422 CANNOT_INVITE_ROLE`.
+- The row is created with `status: "pending"`, `is_active: false`. If the phone
+  already has an account the invite is linked to it and a push is sent; otherwise
+  it waits on the phone (`manager_id: null`, `is_pending_signup: true`). A new
+  sign-up is always a `player` and sees the invite in the app.
+- An open (pending or active) invite for the same person → `409 MANAGER_ALREADY_ASSIGNED`.
+  After a decline or removal the owner can invite again.
+- The invitee answers with §7.5.1; accepting sets `status: "active"`,
+  `is_active: true` and their role to `manager`.
 
 `DELETE /owner/grounds/{groundId}/managers/{managerId}`
 
-Deactivates the assignment. The path segment accepts **either** the manager's user id
-**or** the assignment's own `id` — a pending invite has no user id to reference. When
-the removed manager has no other active assignments, their role drops back to `player`.
+Withdraws a pending invite or deactivates an active assignment (`status: "removed"`).
+The path segment accepts **either** the manager's user id **or** the assignment's own
+`id` — a phone-only invite has no user id to reference. When the removed manager has
+no other active assignments, their role drops back to `player`.
 
-**Note:** the list endpoint returns inactive assignments too (they stay auditable);
-filter on `is_active` for display.
+**Note:** the list endpoint returns every assignment, including declined and removed
+ones (they stay auditable); filter on `status` for display.
+
+#### 7.5.1 Manager invites (invitee side)
+
+| Method | Path | |
+|---|---|---|
+| GET | `/users/me/manager-invites` | Pending invites for my account or phone → `ManagerAssignment[]` |
+| POST | `/users/me/manager-invites/{id}/accept` | Become this ground's manager |
+| POST | `/users/me/manager-invites/{id}/decline` | Decline; role unchanged |
+
+Accepting as a `player` who still has `on_hold`/`confirmed`/`arrived` bookings →
+`422 HAS_ACTIVE_BOOKINGS` (becoming a manager ends player access on that number).
+Invites for someone else → `404`.
 
 ### ManagerAssignment
 
@@ -1031,7 +1050,8 @@ filter on `is_active` for display.
   manager_id: string | null;      // null until the invited phone signs up
   manager_name: string | null;
   manager_phone: string;
-  is_active: boolean;
+  is_active: boolean;             // true only once accepted
+  status: "pending" | "active" | "declined" | "removed";
   is_pending_signup: boolean;     // true while manager_id is null
   assigned_at: string;
 }
@@ -1218,7 +1238,7 @@ destination screen (`src/utils/notificationRoutes.ts`).
 | New booking on your ground | `booking_created` | Owner + assigned managers |
 | Booking cancelled | `booking_cancelled` | Player, owner + managers |
 | Booking completed (prompts a review) | `booking_completed` | Player |
-| Assigned as ground manager | `manager_assigned` | Manager |
+| Invited to manage a ground | `manager_invite` | Invitee |
 | Ground approved / rejected / suspended | `ground_status` | Owner |
 | Ground replied to your review | `review_reply` | Player |
 
@@ -1344,6 +1364,9 @@ Core tables (relational):
 | GET | `/owner/grounds/{id}/managers` | Owner |
 | POST | `/owner/grounds/{id}/managers` | Owner |
 | DELETE | `/owner/grounds/{id}/managers/{mid}` | Owner |
+| GET | `/users/me/manager-invites` | Auth |
+| POST | `/users/me/manager-invites/{id}/accept` | Auth |
+| POST | `/users/me/manager-invites/{id}/decline` | Auth |
 | GET | `/owner/analytics` | Owner |
 | GET | `/owner/grounds/{id}/reviews` | Owner |
 | GET | `/admin/analytics` | Admin |

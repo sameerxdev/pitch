@@ -8,6 +8,7 @@ from app.core.dependencies import get_current_user
 from app.core.envelope import success
 from app.core.security import utcnow
 from app.schemas.user import UpdateUserBody
+from app.services import owner_service
 from app.services.serializers import user_to_out
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -43,3 +44,31 @@ async def delete_me(
     )
     await db.refresh_tokens.delete_many({"user_id": user["_id"]})
     return success(None)
+
+
+# ---- Manager invites (sc-82) -------------------------------------------------
+
+@router.get("/me/manager-invites")
+async def my_manager_invites(
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+):
+    return success(await owner_service.list_my_invites(db, user))
+
+
+@router.post("/me/manager-invites/{invite_id}/accept")
+async def accept_manager_invite(
+    invite_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+):
+    return success(await owner_service.respond_to_invite(db, user, invite_id, accept=True))
+
+
+@router.post("/me/manager-invites/{invite_id}/decline")
+async def decline_manager_invite(
+    invite_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+):
+    return success(await owner_service.respond_to_invite(db, user, invite_id, accept=False))

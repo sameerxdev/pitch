@@ -39,6 +39,9 @@ export function routeForNotification(
       return role === "manager"
         ? "/(manager)/(tabs)/bookings"
         : "/(owner)/(tabs)";
+    case "manager_invite":
+      // Invites are answered from the account screen.
+      return role === "manager" ? "/(manager)/(tabs)/account" : "/(player)/profile";
     case "manager_assigned":
       return "/(manager)/ground-select";
     case "ground_status":

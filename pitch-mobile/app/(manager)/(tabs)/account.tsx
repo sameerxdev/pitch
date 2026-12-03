@@ -11,6 +11,7 @@ import { LogoutButton } from "@/components/ui/LogoutButton";
 import { Text } from "@/components/ui/Typography";
 import { Icon } from "@/components/ui/Icon";
 import { colors } from "@/constants/colors";
+import { ManagerInvitesCard } from "@/components/account/ManagerInvitesCard";
 
 export default function ManagerAccountScreen() {
   const router = useRouter();
@@ -171,6 +172,7 @@ export default function ManagerAccountScreen() {
               ) : null}
             </View>
           )}
+          <ManagerInvitesCard />
         </ScrollView>
       </View>
     </SafeAreaView>

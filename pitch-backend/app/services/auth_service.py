@@ -141,16 +141,13 @@ async def verify_otp(db: AsyncDatabase, phone: str, otp: str) -> dict:
 
     user = await db.users.find_one({"phone": phone})
     if not user:
-        # First-time login: default to player; promote to manager if an owner has
-        # already issued an assignment against this phone number.
-        role = "player"
-        assignment = await db.manager_assignments.find_one({"manager_phone": phone, "is_active": True})
-        if assignment:
-            role = "manager"
+        # First-time login is always a player. A pending manager invite for this
+        # phone shows up in the app for them to accept (sc-82); it never changes
+        # their role on its own.
         doc = {
             "phone": phone,
             "full_name": None,
-            "role": role,
+            "role": "player",
             "city": None,
             "is_verified": True,
             "fcm_token": None,
@@ -158,30 +155,11 @@ async def verify_otp(db: AsyncDatabase, phone: str, otp: str) -> dict:
         }
         result = await db.users.insert_one(doc)
         doc["_id"] = result.inserted_id
-        # If a manager invite created a placeholder assignment, attach the manager_id now.
-        if assignment:
-            await db.manager_assignments.update_many(
-                {"manager_phone": phone},
-                {"$set": {"manager_id": result.inserted_id}},
-            )
         user = doc
     else:
         # Fail the login itself rather than handing out tokens that 403 on every call.
         if user.get("is_suspended"):
             raise forbidden("This account has been suspended. Contact support.")
-        # Re-evaluate manager role for existing players if they have an active assignment
-        if user.get("role") == "player":
-            assignment = await db.manager_assignments.find_one({"manager_id": user["_id"], "is_active": True})
-            if not assignment:
-                assignment = await db.manager_assignments.find_one({"manager_phone": phone, "is_active": True})
-                if assignment:
-                    await db.manager_assignments.update_many(
-                        {"manager_phone": phone},
-                        {"$set": {"manager_id": user["_id"]}},
-                    )
-            if assignment:
-                await db.users.update_one({"_id": user["_id"]}, {"$set": {"role": "manager"}})
-                user["role"] = "manager"
 
     tokens = await _issue_tokens(db, str(user["_id"]))
     return {"user": user, **tokens}

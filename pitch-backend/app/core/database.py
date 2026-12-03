@@ -21,6 +21,7 @@ mongo = MongoState()
 async def connect_mongo() -> None:
     mongo.client = AsyncMongoClient(settings.MONGO_URI, uuidRepresentation="standard")
     mongo.db = mongo.client[settings.MONGO_DB]
+    await backfill_assignment_status()
     await ensure_indexes()
     await backfill_ground_locations()
 
@@ -66,6 +67,23 @@ async def backfill_ground_locations() -> None:
         )
 
 
+async def backfill_assignment_status() -> None:
+    """Give manager assignments from before invites (sc-82) an explicit status.
+
+    Linked active ones were effectively accepted; phone-only ones never reached
+    anyone, so they become pending invites the person can accept.
+    """
+    db = get_db()
+    legacy = {"status": {"$exists": False}}
+    await db.manager_assignments.update_many(
+        {**legacy, "is_active": True, "manager_id": {"$type": "objectId"}}, {"$set": {"status": "active"}}
+    )
+    await db.manager_assignments.update_many(
+        {**legacy, "is_active": True, "manager_id": None}, {"$set": {"status": "pending", "is_active": False}}
+    )
+    await db.manager_assignments.update_many({**legacy, "is_active": False}, {"$set": {"status": "removed"}})
+
+
 def to_geojson(longitude: float, latitude: float) -> dict:
     """GeoJSON Point — note the [lng, lat] ordering Mongo expects."""
     return {"type": "Point", "coordinates": [float(longitude), float(latitude)]}
@@ -76,6 +94,7 @@ async def ensure_indexes() -> None:
     # Superseded by the partial variants below; drop before recreating.
     await _drop_index_if_exists(db.manager_assignments, "ground_id_1_manager_id_1")
     await _drop_index_if_exists(db.bookings, "qr_token_1")
+    await _drop_index_if_exists(db.manager_assignments, "ground_manager_unique")
 
     await db.users.create_index("phone", unique=True)
     await db.users.create_index("role")
@@ -109,13 +128,14 @@ async def ensure_indexes() -> None:
     await db.reviews.create_index("booking_id", unique=True)
     await db.reviews.create_index([("ground_id", 1), ("created_at", -1)])
 
-    # Partial so several phone-only invites (manager_id: null) can coexist on one
-    # ground; uniqueness still holds once each invite resolves to a real user.
+    # One open (pending or active) assignment per user per ground. Partial so
+    # phone-only invites (manager_id: null) and old declined/removed rows don't
+    # block a fresh invite.
     await db.manager_assignments.create_index(
         [("ground_id", 1), ("manager_id", 1)],
         unique=True,
-        partialFilterExpression={"manager_id": {"$type": "objectId"}},
-        name="ground_manager_unique",
+        partialFilterExpression={"manager_id": {"$type": "objectId"}, "status": {"$in": ["pending", "active"]}},
+        name="ground_manager_open_unique",
     )
     await db.manager_assignments.create_index([("ground_id", 1), ("manager_phone", 1)])
     await db.manager_assignments.create_index("manager_id")

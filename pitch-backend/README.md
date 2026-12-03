@@ -100,9 +100,9 @@ All endpoints are mounted under `${API_V1_PREFIX}` (default `/api/v1`).
      In **development** the OTP is also returned in the response as `debug_otp`
      (controlled by `OTP_DEBUG`); turn that off in production.
 2. `POST /api/v1/auth/verify-otp` with `{ "phone": "...", "otp": "123456" }`.
-   - On first verification a `users` record is created with role `player`
-     (auto-promoted to `manager` if the owner has already issued an assignment
-     against the phone).
+   - On first verification a `users` record is created with role `player`.
+     A manager invite for that phone is shown in the app; the role only changes
+     to `manager` once the person accepts it.
    - Returns `{ access_token, refresh_token, user }`.
 3. Send `Authorization: Bearer <access_token>` on subsequent calls.
 4. Refresh via `POST /api/v1/auth/refresh` with the refresh token. The previous
