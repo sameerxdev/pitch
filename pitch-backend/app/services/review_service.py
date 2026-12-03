@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Optional
-
 from bson import ObjectId
 from pymongo.asynchronous.database import AsyncDatabase
 

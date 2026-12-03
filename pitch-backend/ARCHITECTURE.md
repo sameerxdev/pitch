@@ -50,7 +50,8 @@ app/
                      manager, owner, admin).
   utils/             ObjectId helpers, file upload helpers.
   seed.py            Dev dataset seeder.
-  seed_player_bookings.py  Per-player booking seeder (status variants).
+  reissue_qr_tokens.py / find_bad_numbers.py  One-off maintenance scripts.
+tests/               pytest suite (real MongoDB, httpx ASGI client).
 ```
 
 Rules of thumb:

@@ -6,7 +6,10 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 
 from app.core.exceptions import validation_error
-from app.core.timeutils import PKT, PKT_OFFSET  # noqa: F401 — PKT_OFFSET re-exported for owner_service
+from app.core.timeutils import PKT, PKT_OFFSET
+
+# PKT_OFFSET is re-exported for owner_service / admin_service.
+__all__ = ["PKT_OFFSET", "resolve_period"]
 
 # Dashboards follow the Pakistan calendar that owners and admins see.
 

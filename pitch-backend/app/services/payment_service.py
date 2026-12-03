@@ -4,7 +4,6 @@ import logging
 from datetime import timezone
 from typing import Optional
 
-from bson import ObjectId
 from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.config import settings
