@@ -34,8 +34,12 @@ async def _recalc_ground_rating(db: AsyncIOMotorDatabase, ground_id: ObjectId) -
     )
 
 
-async def submit_review(db: AsyncIOMotorDatabase, player: dict, body: dict) -> dict:
-    booking = await db.bookings.find_one({"_id": to_oid(body["booking_id"])})
+async def reviewable_booking(db: AsyncIOMotorDatabase, player: dict, booking_id: str) -> dict:
+    """The player's completed, not-yet-reviewed booking, or the reason it can't be reviewed.
+
+    Called before any photo is saved, so rejected requests never write files.
+    """
+    booking = await db.bookings.find_one({"_id": to_oid(booking_id)})
     if not booking:
         raise not_found("Booking not found.")
     if booking["player_id"] != player["_id"]:
@@ -45,6 +49,11 @@ async def submit_review(db: AsyncIOMotorDatabase, player: dict, body: dict) -> d
     existing = await db.reviews.find_one({"booking_id": booking["_id"]})
     if existing:
         raise conflict("REVIEW_EXISTS", "Review already submitted for this booking.")
+    return booking
+
+
+async def submit_review(db: AsyncIOMotorDatabase, player: dict, body: dict) -> dict:
+    booking = await reviewable_booking(db, player, body["booking_id"])
 
     now = utcnow()
     doc = {

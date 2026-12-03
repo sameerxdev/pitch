@@ -22,6 +22,7 @@ from app.core.envelope import (
     value_error_handler,
 )
 from app.core.exceptions import AppError
+from app.core.limits import BodySizeLimitMiddleware, NoSniffMiddleware
 from app.services.jobs import hold_expiry_loop
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s | %(message)s")
@@ -62,6 +63,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Added last = outermost: oversized bodies are refused before anything else runs.
+app.add_middleware(NoSniffMiddleware)
+app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.MAX_REQUEST_BYTES)
 
 app.add_exception_handler(AppError, app_error_handler)
 app.add_exception_handler(StarletteHTTPException, http_exception_handler)

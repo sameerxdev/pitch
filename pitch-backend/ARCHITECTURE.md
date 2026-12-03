@@ -202,7 +202,8 @@ Every error response shares one shape:
 ## 10. File uploads
 
 - Multipart only; field name `photos` (array).
-- `app/utils/files.py` validates content-type (`image/jpeg|png|webp`), enforces per-endpoint count caps (8 for grounds, 3 for reviews), and writes random filenames into `UPLOAD_DIR`.
+- `app/utils/files.py` reads each file in chunks up to `MAX_UPLOAD_BYTES` (5 MB), identifies JPEG/PNG/WebP from the file's own bytes (the client's content type is ignored), enforces per-endpoint count caps (8 for grounds, 3 for reviews), and only writes random filenames into `UPLOAD_DIR` once every file has passed. Routes check permissions before saving and delete the files if the request fails afterwards.
+- `app/core/limits.py` caps every request body at `MAX_REQUEST_BYTES` (45 MB) and adds `X-Content-Type-Options: nosniff` to every response, `/media` included.
 - The directory is bind-mounted to a Docker volume and served at `/media/...` so URLs are stable.
 
 For production cloud storage (S3, etc.), swap `save_images` for a presigned-URL flow without changing routes.

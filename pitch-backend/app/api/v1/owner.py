@@ -19,7 +19,7 @@ from app.schemas.ground import (
 from app.schemas.owner import AssignManagerBody
 from app.schemas.slot import ApplySlotsBody, UpdateSlotBody
 from app.services import ground_service, owner_service, review_service, slot_service
-from app.utils.files import save_images
+from app.utils.files import delete_uploaded, save_images
 
 router = APIRouter(prefix="/owner", tags=["owner"])
 
@@ -82,7 +82,11 @@ async def create_ground(
     urls: List[str] = []
     if photos:
         urls = await save_images(photos, max_count=settings.MAX_GROUND_PHOTOS, subdir="grounds")
-    return success(await ground_service.create_ground(db, owner["_id"], body, urls))
+    try:
+        return success(await ground_service.create_ground(db, owner["_id"], body, urls))
+    except Exception:
+        delete_uploaded(urls)
+        raise
 
 
 @router.patch("/grounds/{ground_id}")

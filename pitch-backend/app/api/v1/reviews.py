@@ -1,68 +1,60 @@
 from __future__ import annotations
 
-import json
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from pydantic import ValidationError
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_player
 from app.core.envelope import success
 from app.core.exceptions import validation_error
-from app.schemas.review import ReplyReviewBody
+from app.schemas.review import ReplyReviewBody, SubmitReviewBody
 from app.services import review_service
-from app.utils.files import save_images
+from app.utils.files import delete_uploaded, save_images
 
 router = APIRouter(prefix="/reviews", tags=["reviews"])
-
-
-def _coerce_int(value: Optional[str]) -> Optional[int]:
-    if value is None or value == "":
-        return None
-    try:
-        return int(value)
-    except ValueError:
-        raise validation_error(f"Invalid integer value: {value!r}")
 
 
 @router.post("")
 async def submit_review(
     booking_id: str = Form(...),
-    overall_rating: int = Form(..., ge=1, le=5),
-    rating_pitch: Optional[str] = Form(default=None),
-    rating_cleanliness: Optional[str] = Form(default=None),
-    rating_value: Optional[str] = Form(default=None),
-    rating_manager: Optional[str] = Form(default=None),
+    overall_rating: int = Form(...),
+    rating_pitch: Optional[int] = Form(default=None),
+    rating_cleanliness: Optional[int] = Form(default=None),
+    rating_value: Optional[int] = Form(default=None),
+    rating_manager: Optional[int] = Form(default=None),
     review_text: Optional[str] = Form(default=None),
     photos: Optional[List[UploadFile]] = File(default=None),
-    photo_urls: Optional[str] = Form(default=None),
     player=Depends(require_player),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    urls: List[str] = []
-    if photos:
-        urls = await save_images(photos, max_count=settings.MAX_REVIEW_PHOTOS, subdir="reviews")
-    if photo_urls:
-        try:
-            urls.extend(json.loads(photo_urls))
-        except json.JSONDecodeError:
-            urls.extend([u.strip() for u in photo_urls.split(",") if u.strip()])
-    if len(urls) > settings.MAX_REVIEW_PHOTOS:
-        raise validation_error(f"Too many photos (max {settings.MAX_REVIEW_PHOTOS}).")
-
-    body = {
-        "booking_id": booking_id,
-        "overall_rating": overall_rating,
-        "rating_pitch": _coerce_int(rating_pitch),
-        "rating_cleanliness": _coerce_int(rating_cleanliness),
-        "rating_value": _coerce_int(rating_value),
-        "rating_manager": _coerce_int(rating_manager),
-        "review_text": review_text,
-        "photos": urls,
-    }
-    return success(await review_service.submit_review(db, player, body))
+    # 1. Validate the fields (ratings 1-5, text <= 1000 chars).
+    try:
+        body = SubmitReviewBody(
+            booking_id=booking_id,
+            overall_rating=overall_rating,
+            rating_pitch=rating_pitch,
+            rating_cleanliness=rating_cleanliness,
+            rating_value=rating_value,
+            rating_manager=rating_manager,
+            review_text=(review_text or "").strip() or None,
+        )
+    except ValidationError as exc:
+        raise validation_error(
+            "Invalid review.", {".".join(str(p) for p in e["loc"]): [e["msg"]] for e in exc.errors()}
+        )
+    # 2. Make sure this player may review this booking *before* saving any photo.
+    await review_service.reviewable_booking(db, player, body.booking_id)
+    # 3. Only now accept files (size-capped, real images only).
+    urls = await save_images(photos or [], max_count=settings.MAX_REVIEW_PHOTOS, subdir="reviews")
+    try:
+        return success(await review_service.submit_review(db, player, {**body.model_dump(), "photos": urls}))
+    except Exception:
+        delete_uploaded(urls)
+        raise
 
 
 @router.post("/{review_id}/reply")

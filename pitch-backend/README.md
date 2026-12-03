@@ -246,6 +246,8 @@ POST /api/v1/bookings/{booking_id}/complete
 | `QR_SCAN_WINDOW_MINUTES` | `30` | |
 | `MAX_GROUND_PHOTOS` | `8` | |
 | `MAX_REVIEW_PHOTOS` | `3` | |
+| `MAX_UPLOAD_BYTES` | `5242880` | Per-photo size cap (5 MB) |
+| `MAX_REQUEST_BYTES` | `47185920` | Any request body (45 MB); set the proxy's `client_max_body_size` to match |
 | `UPLOAD_DIR` | `/data/uploads` | Persisted via Docker volume |
 | `PUBLIC_MEDIA_BASE_URL` | `http://localhost:8000/media` | Used in returned photo URLs |
 | `PUSH_ENABLED` | `true` | Send pushes via Expo's push service |

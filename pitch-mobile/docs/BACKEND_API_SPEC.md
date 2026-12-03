@@ -110,6 +110,11 @@ Used for:
 - Owner create ground (max **8** photos — `MAX_GROUND_PHOTOS`)
 - Review submission (max **3** photos — `MAX_REVIEW_PHOTOS`)
 
+Limits: each photo ≤ **5 MB** (`MAX_UPLOAD_BYTES`, else `413 FILE_TOO_LARGE`); whole request
+≤ **45 MB** (`MAX_REQUEST_BYTES`, else `413 PAYLOAD_TOO_LARGE`). The file's bytes must be a real
+JPEG, PNG or WebP image (the declared content type is ignored), otherwise `400`. Files are only
+stored after the request passes its permission checks.
+
 Non-file fields in multipart: send as form fields (strings). Arrays like `facilities` may be JSON string or repeated fields.
 
 ---
@@ -597,9 +602,9 @@ On confirmed booking, mobile caches locally:
 
 **Auth:** Bearer (player)
 
-**Content-Type:** `application/json` **or** `multipart/form-data`
+**Content-Type:** `multipart/form-data` (fields below as form fields, photos as files)
 
-**JSON body:**
+**Fields:**
 
 | Field | Type | Required |
 |-------|------|----------|
@@ -610,7 +615,7 @@ On confirmed booking, mobile caches locally:
 | `rating_value` | number | No, 1–5 |
 | `rating_manager` | number | No, 1–5 |
 | `review_text` | string | No, max 1000 |
-| `photos` | string[] | URLs if JSON; or multipart files |
+| `photos` | files | No, max 3 (see §1.6). Photo URLs are not accepted. |
 
 **Rules:**
 

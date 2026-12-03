@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     QR_SCAN_WINDOW_MINUTES: int = 30
     MAX_GROUND_PHOTOS: int = 8
     MAX_REVIEW_PHOTOS: int = 3
+    # Per-photo cap, and the cap on any request body (8 ground photos + form fields).
+    MAX_UPLOAD_BYTES: int = 5 * 1024 * 1024
+    MAX_REQUEST_BYTES: int = 45 * 1024 * 1024
 
     UPLOAD_DIR: str = "/data/uploads"
     PUBLIC_MEDIA_BASE_URL: str = "http://localhost:8000/media"
