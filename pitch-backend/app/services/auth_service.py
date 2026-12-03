@@ -154,6 +154,11 @@ async def verify_otp(db: AsyncDatabase, phone: str, otp: str) -> dict:
         await _consume_otp(db, phone, otp)
 
     user = await db.users.find_one({"phone": phone})
+    if user and user.get("deleted_at"):
+        # Deleted before phones were released on deletion: release it now so
+        # this login starts a fresh account instead of a dead one.
+        await db.users.update_one({"_id": user["_id"]}, {"$set": {"phone": f"deleted:{user['_id']}"}})
+        user = None
     if not user:
         # First-time login is always a player. A pending manager invite for this
         # phone shows up in the app for them to accept (sc-82); it never changes

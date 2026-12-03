@@ -8,7 +8,7 @@ from app.core.dependencies import get_current_user
 from app.core.envelope import success
 from app.core.security import utcnow
 from app.schemas.user import UpdateUserBody
-from app.services import owner_service
+from app.services import account_service, owner_service
 from app.services.serializers import user_to_out
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -38,11 +38,7 @@ async def delete_me(
     user: dict = Depends(get_current_user),
     db: AsyncDatabase = Depends(get_db),
 ):
-    await db.users.update_one(
-        {"_id": user["_id"]},
-        {"$set": {"deleted_at": utcnow(), "is_verified": False, "fcm_token": None}},
-    )
-    await db.refresh_tokens.delete_many({"user_id": user["_id"]})
+    await account_service.delete_account(db, user)
     return success(None)
 
 

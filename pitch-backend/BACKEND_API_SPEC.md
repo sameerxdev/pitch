@@ -278,7 +278,17 @@ Invalidate refresh token server-side.
 
 **Auth:** Bearer
 
-Soft-delete or hard-delete per policy; cancel future bookings.
+Deletes the caller's account (required for App Store / Play Store):
+
+- Upcoming (`on_hold`/`confirmed`) bookings are cancelled, their slots freed and paid
+  advances marked `refunded` (same as a player cancellation).
+- Manager assignments and pending invites end.
+- Ground owners: their grounds become `inactive` and lose their managers. Refused with
+  `422 OWNER_HAS_UPCOMING_BOOKINGS` while those grounds have upcoming bookings.
+- The only remaining admin can't delete themselves (`422 LAST_ADMIN`).
+- Name, city, push token and phone are removed from the account, and the name/phone
+  from the user's bookings and reviews (shown as "Deleted user"). All sessions are revoked.
+- The phone number is released: logging in with it again creates a new, empty account.
 
 ---
 

@@ -8,6 +8,7 @@ import { LogoutButton } from "@/components/ui/LogoutButton";
 import { Text } from "@/components/ui/Typography";
 import { Icon } from "@/components/ui/Icon";
 import { colors } from "@/constants/colors";
+import { DeleteAccountButton } from "@/components/account/DeleteAccountButton";
 
 export default function OwnerAccountScreen() {
   const { user } = useAuthStore();
@@ -119,6 +120,7 @@ export default function OwnerAccountScreen() {
               players and handle day-to-day bookings for that location.
             </Text>
           </View>
+          <DeleteAccountButton />
         </ScrollView>
       </View>
     </SafeAreaView>

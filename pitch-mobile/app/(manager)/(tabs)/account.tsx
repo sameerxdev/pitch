@@ -11,6 +11,7 @@ import { LogoutButton } from "@/components/ui/LogoutButton";
 import { Text } from "@/components/ui/Typography";
 import { Icon } from "@/components/ui/Icon";
 import { colors } from "@/constants/colors";
+import { DeleteAccountButton } from "@/components/account/DeleteAccountButton";
 import { ManagerInvitesCard } from "@/components/account/ManagerInvitesCard";
 
 export default function ManagerAccountScreen() {
@@ -173,6 +174,7 @@ export default function ManagerAccountScreen() {
             </View>
           )}
           <ManagerInvitesCard />
+          <DeleteAccountButton />
         </ScrollView>
       </View>
     </SafeAreaView>
