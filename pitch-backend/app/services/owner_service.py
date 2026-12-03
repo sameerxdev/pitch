@@ -224,10 +224,12 @@ async def respond_to_invite(db: AsyncDatabase, user: dict, invite_id: str, accep
     now = utcnow()
 
     if not accept:
-        await db.manager_assignments.update_one(
-            {"_id": invite["_id"]},
+        result = await db.manager_assignments.update_one(
+            {"_id": invite["_id"], "status": "pending"},
             {"$set": {"status": "declined", "is_active": False, "manager_id": user["_id"], "responded_at": now}},
         )
+        if result.matched_count == 0:
+            raise conflict("INVITE_CHANGED", "This invite just changed. Refresh and try again.")
         invite = await db.manager_assignments.find_one({"_id": invite["_id"]})
         return assignment_to_out(invite, ground, user)
 
@@ -249,7 +251,7 @@ async def respond_to_invite(db: AsyncDatabase, user: dict, invite_id: str, accep
             )
 
     result = await db.manager_assignments.update_one(
-        {"_id": invite["_id"], "is_active": invite.get("is_active", False)},
+        {"_id": invite["_id"], "status": "pending"},
         {"$set": {"status": "active", "is_active": True, "manager_id": user["_id"], "responded_at": now}},
     )
     if result.matched_count == 0:

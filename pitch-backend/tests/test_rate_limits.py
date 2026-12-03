@@ -36,17 +36,25 @@ async def test_daily_sms_cap(client, limits_on, monkeypatch):
     assert statuses == [200, 200, 429]
 
 
-async def test_verify_per_phone_across_codes(client, limits_on, monkeypatch):
-    monkeypatch.setattr(settings, "OTP_VERIFY_PER_PHONE", 4)
+async def test_wrong_guesses_cannot_lock_out_the_owner(client, limits_on):
+    """An attacker's wrong guesses (no code requested) must not block the real owner."""
     phone = "+923007770000"
-    results = []
-    for _ in range(3):
-        data(await client.post("/api/v1/auth/request-otp", json={"phone": phone}))
-        for _ in range(2):
-            r = await client.post("/api/v1/auth/verify-otp", json={"phone": phone, "otp": "000000"})
-            results.append(r.status_code)
-    # 4 guesses allowed per hour no matter how many new codes are requested.
-    assert results[:4] != [429] * 4 and results[4:] == [429, 429]
+    for _ in range(15):
+        await client.post("/api/v1/auth/verify-otp", json={"phone": phone, "otp": "000000"})
+    code = data(await client.post("/api/v1/auth/request-otp", json={"phone": phone}))["debug_otp"]
+    r = await client.post("/api/v1/auth/verify-otp", json={"phone": phone, "otp": code},
+                          headers={"X-Forwarded-For": "ignored"})
+    assert r.status_code == 200, r.text
+
+
+async def test_request_otp_per_ip_daily(client, limits_on, monkeypatch):
+    monkeypatch.setattr(settings, "OTP_REQUESTS_PER_IP", 100)
+    monkeypatch.setattr(settings, "OTP_REQUESTS_PER_IP_PER_DAY", 3)
+    statuses = [
+        (await client.post("/api/v1/auth/request-otp", json={"phone": f"+92300888000{i}"})).status_code
+        for i in range(4)
+    ]
+    assert statuses == [200, 200, 200, 429]
 
 
 async def test_forwarded_for_only_from_trusted_proxy(limits_on, monkeypatch):

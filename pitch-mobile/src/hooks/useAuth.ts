@@ -81,9 +81,15 @@ export function useRespondToManagerInvite() {
       queryClient.invalidateQueries({ queryKey: ["users", "me", "manager-invites"] });
       if (accept) {
         queryClient.invalidateQueries({ queryKey: ["manager-grounds"] });
-        const me = await getMe();
-        updateUser(me);
-        queryClient.setQueryData(["users", "me"], me);
+        // The server already accepted; the new role is what the app needs.
+        // If fetching the profile fails, apply the role change locally.
+        try {
+          const me = await getMe();
+          updateUser(me);
+          queryClient.setQueryData(["users", "me"], me);
+        } catch {
+          updateUser({ role: "manager" });
+        }
       }
     },
   });

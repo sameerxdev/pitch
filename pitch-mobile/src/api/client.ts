@@ -71,9 +71,16 @@ apiClient.interceptors.response.use(
         const accessToken = await refreshInFlight;
         originalRequest.headers.Authorization = `Bearer ${accessToken}`;
         return apiClient(originalRequest);
-      } catch {
-        const { useAuthStore } = await import("@/stores/authStore");
-        await useAuthStore.getState().logout();
+      } catch (refreshError) {
+        // Only a definite "no" from the server ends the session. Network
+        // errors, timeouts, 5xx and 429 (busy shared carrier IPs) keep the user
+        // signed in; the request fails and can be retried.
+        const status = axios.isAxiosError(refreshError) ? refreshError.response?.status : undefined;
+        const noRefreshToken = refreshError instanceof Error && refreshError.message === "No refresh token";
+        if (status === 401 || status === 403 || noRefreshToken) {
+          const { useAuthStore } = await import("@/stores/authStore");
+          await useAuthStore.getState().logout();
+        }
       }
     }
 

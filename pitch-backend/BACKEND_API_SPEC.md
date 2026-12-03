@@ -75,9 +75,9 @@ limit is exceeded. Defaults (all configurable, see `.env.example`):
 
 | What | Limit |
 |---|---|
-| `POST /auth/request-otp` | 5 per IP per 10 min, plus per-phone cooldown/hourly cap (`422 OTP_COOLDOWN` / `OTP_RATE_LIMITED`) |
+| `POST /auth/request-otp` | 5 per IP per 10 min and 20 per IP per day, plus per-phone cooldown/hourly cap (`422 OTP_COOLDOWN` / `OTP_RATE_LIMITED`) |
 | SMS codes sent, platform-wide | 600 per day → `429 OTP_DAILY_CAP` |
-| `POST /auth/verify-otp` | 20 per IP per 10 min; 10 per phone per hour |
+| `POST /auth/verify-otp` | 20 per IP per 10 min; 3 guesses per code (`OTP_MAX_ATTEMPTS`) |
 | `POST /auth/refresh` | 60 per IP per 10 min |
 | `POST /bookings` | 20 per player per hour; at most **2** unpaid holds at once (`422 TOO_MANY_HOLDS`) |
 | Uploads (`POST /reviews`, `POST /owner/grounds`) | 20 per user per hour |

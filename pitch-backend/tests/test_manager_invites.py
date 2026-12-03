@@ -96,3 +96,37 @@ async def test_other_user_cannot_accept(client, factory):
     invite = data(await _invite(client, owner, ground, player["phone"]))
     r = await client.post(f"/api/v1/users/me/manager-invites/{invite['id']}/accept", headers=auth(intruder))
     assert r.status_code == 404
+
+
+async def test_removed_invite_cannot_be_accepted(client, db, factory, monkeypatch):
+    """Accept racing a withdrawal must not resurrect the invite."""
+    from bson import ObjectId
+
+    from app.services import owner_service
+
+    owner = await factory.user("ground_owner")
+    player = await factory.user()
+    ground = await factory.ground(owner)
+    invite = data(await _invite(client, owner, ground, player["phone"]))
+    # Land the withdrawal in the gap between the accept's read and its write
+    # (the upcoming-bookings count runs there).
+    import pytest
+    from pymongo.asynchronous.collection import AsyncCollection
+
+    from app.core.exceptions import AppError
+
+    real_count = AsyncCollection.count_documents
+
+    async def count_then_withdraw(self, *a, **kw):
+        await db.manager_assignments.update_one(
+            {"_id": ObjectId(invite["id"])}, {"$set": {"status": "removed", "is_active": False}}
+        )
+        return await real_count(self, *a, **kw)
+
+    monkeypatch.setattr(AsyncCollection, "count_documents", count_then_withdraw)
+    with pytest.raises(AppError):
+        await owner_service.respond_to_invite(db, player, invite["id"], accept=True)
+    monkeypatch.undo()
+    a = await db.manager_assignments.find_one({"_id": ObjectId(invite["id"])})
+    assert a["status"] == "removed" and a["is_active"] is False
+    assert (await db.users.find_one({"_id": player["_id"]}))["role"] == "player"

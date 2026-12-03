@@ -1,5 +1,6 @@
-# Test and tooling dependencies (not installed in the API image).
--r requirements.txt
+# Test and tooling dependencies (not installed in the API image). Install
+# separately from the hash-locked runtime set:
+#   pip install -r requirements.txt && pip install -r requirements-dev.txt
 pytest==9.2.0
 pytest-asyncio==1.5.0
 pip-audit==2.10.1

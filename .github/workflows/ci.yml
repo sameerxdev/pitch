@@ -34,7 +34,9 @@ jobs:
           cache: pip
           cache-dependency-path: pitch-backend/requirements*.txt
       - name: Install
-        run: pip install -r requirements-dev.txt
+        run: |
+          pip install --require-hashes -r requirements.txt
+          pip install -r requirements-dev.txt
       - name: Lint (pyflakes)
         run: pyflakes app tests
       - name: Known vulnerabilities (pip-audit)

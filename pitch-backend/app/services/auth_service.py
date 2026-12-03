@@ -33,6 +33,11 @@ from app.utils.ids import to_oid
 logger = logging.getLogger(__name__)
 
 
+# A rotated refresh token replayed within this window is treated as a client
+# retry (lost response), not theft.
+REFRESH_REUSE_GRACE_SECONDS = 120
+
+
 def _gen_otp(length: int) -> str:
     return "".join(str(secrets.randbelow(10)) for _ in range(length))
 
@@ -149,8 +154,9 @@ async def _consume_otp(db: AsyncDatabase, phone: str, otp: str) -> None:
 
 async def verify_otp(db: AsyncDatabase, phone: str, otp: str) -> dict:
     if not settings.AUTH_BYPASS_OTP:
-        # Per phone across codes, on top of the per-code attempt limit.
-        await ratelimit.hit(db, "otp-verify-phone", phone, limit=settings.OTP_VERIFY_PER_PHONE, window_seconds=3600)
+        # Guesses are bounded per code (OTP_MAX_ATTEMPTS) and codes per phone
+        # (OTP_MAX_REQUESTS_PER_HOUR). No extra per-phone verify counter: anyone
+        # could trip it with wrong guesses and lock the real owner out.
         await _consume_otp(db, phone, otp)
 
     user = await db.users.find_one({"phone": phone})
@@ -209,13 +215,26 @@ async def refresh_tokens(db: AsyncDatabase, refresh_token: str) -> dict:
     if not user_id:
         raise unauthorized("Refresh token missing subject.")
     token_hash = hash_secret(refresh_token)
+    now = utcnow()
     # Rotate atomically: only one request can ever spend a given refresh token.
-    record = await db.refresh_tokens.find_one_and_delete({"token_hash": token_hash})
+    # The spent record is kept for a day (TTL) so a replay can be recognised.
+    record = await db.refresh_tokens.find_one_and_update(
+        {"token_hash": token_hash, "rotated_at": None},
+        {"$set": {"rotated_at": now, "expires_at": now + timedelta(days=1)}},
+    )
     if not record:
-        # Correctly signed but unknown: it was already rotated or revoked. If
-        # someone is replaying a stolen token, end every session of this user.
-        logger.warning("Refresh token reuse for user %s; revoking all sessions", user_id)
-        await db.refresh_tokens.delete_many({"user_id": to_oid(user_id)})
+        spent = await db.refresh_tokens.find_one({"token_hash": token_hash})
+        if spent and spent.get("rotated_at"):
+            rotated_at = spent["rotated_at"]
+            if rotated_at.tzinfo is None:
+                rotated_at = rotated_at.replace(tzinfo=timezone.utc)
+            if (now - rotated_at).total_seconds() > REFRESH_REUSE_GRACE_SECONDS:
+                # An old, already-rotated token is being replayed: treat it as
+                # stolen and end every session of this user.
+                logger.warning("Refresh token reuse for user %s; revoking all sessions", user_id)
+                await db.refresh_tokens.delete_many({"user_id": spent["user_id"]})
+            # Within the grace window it's most likely the app retrying after a
+            # lost response on a flaky network: refuse, but don't punish.
         raise unauthorized("Refresh token has been revoked.")
     user = await db.users.find_one({"_id": record["user_id"]})
     if not user or user.get("deleted_at"):
@@ -223,6 +242,19 @@ async def refresh_tokens(db: AsyncDatabase, refresh_token: str) -> dict:
     if user.get("is_suspended"):
         raise forbidden("This account has been suspended. Contact support.")
     return await _issue_tokens(db, user_id)
+
+
+async def logout_with_refresh_token(db: AsyncDatabase, refresh_token: str) -> None:
+    """Logout when the access token has expired: the refresh token identifies the session."""
+    try:
+        payload = decode_token(refresh_token)
+    except jwt.PyJWTError:
+        raise unauthorized("Invalid refresh token.")
+    if payload.get("type") != "refresh" or not payload.get("sub"):
+        raise unauthorized("Wrong token type.")
+    record = await db.refresh_tokens.find_one_and_delete({"token_hash": hash_secret(refresh_token)})
+    if record:
+        await db.users.update_one({"_id": record["user_id"]}, {"$set": {"fcm_token": None}})
 
 
 async def logout(db: AsyncDatabase, user_id: str, refresh_token: Optional[str] = None) -> None:

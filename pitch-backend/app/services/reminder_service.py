@@ -37,6 +37,7 @@ async def send_booking_reminders(db: AsyncDatabase) -> int:
             {"$set": {"reminder_sent_at": now}},
         )
         if claimed.modified_count:
-            await notification_service.notify_booking_reminder(db, booking)
+            # Don't hold up the job loop (hold expiry) on Expo's response time.
+            notification_service.notify_in_background(notification_service.notify_booking_reminder(db, booking))
             sent += 1
     return sent

@@ -77,8 +77,8 @@ class Settings(BaseSettings):
     # (e.g. "127.0.0.1" or the Docker gateway when Caddy runs on the host).
     TRUSTED_PROXIES: str = ""
     OTP_REQUESTS_PER_IP: int = 5          # per 10 minutes
+    OTP_REQUESTS_PER_IP_PER_DAY: int = 20
     OTP_VERIFY_PER_IP: int = 20           # per 10 minutes
-    OTP_VERIFY_PER_PHONE: int = 10        # per hour, across codes
     # Stay under the SMS SIM's daily send limit (carriers block around 750/day).
     OTP_DAILY_SMS_CAP: int = 600
     MAX_ACTIVE_HOLDS_PER_PLAYER: int = 2

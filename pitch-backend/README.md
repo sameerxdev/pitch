@@ -46,6 +46,14 @@ docker compose exec mongo sh -c 'mongosh -u "$MONGO_INITDB_ROOT_USERNAME" -p "$M
   --authenticationDatabase admin /docker-entrypoint-initdb.d/01-create-app-user.js'
 ```
 
+**Existing uploads volume:** the API now runs as the unprivileged user `app`
+(uid 10001), but a `uploads_data` volume created by the old root container is
+root-owned, so uploads would fail. Hand it over once:
+
+```bash
+docker compose run --rm --user root api chown -R 10001:10001 /data/uploads
+```
+
 Health check:
 
 ```bash
@@ -77,7 +85,7 @@ uvicorn app.main:app --reload --port 8000
 The suite runs the API against a real MongoDB (one throwaway database per run):
 
 ```bash
-pip install -r requirements-dev.txt
+pip install -r requirements.txt && pip install -r requirements-dev.txt
 docker run -d --rm -p 127.0.0.1:27017:27017 mongo:7
 pytest                                   # TEST_MONGO_URI defaults to mongodb://localhost:27017
 ```

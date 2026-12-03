@@ -65,7 +65,11 @@ async def delete_account(db: AsyncDatabase, user: dict) -> None:
         ground_ids = [g["_id"] async for g in db.grounds.find({"owner_id": uid}, {"_id": 1})]
         if ground_ids:
             upcoming = await db.bookings.count_documents(
-                {"ground_id": {"$in": ground_ids}, "status": {"$in": UPCOMING}, "slot_date": {"$gte": today_pkt().isoformat()}}
+                {
+                    "ground_id": {"$in": ground_ids},
+                    "status": {"$in": UPCOMING + ["arrived"]},
+                    "slot_date": {"$gte": today_pkt().isoformat()},
+                }
             )
             if upcoming:
                 raise business_rule(
