@@ -1,0 +1,8 @@
+# Development only (loaded automatically by `docker compose up`, never in
+# production, which names its files explicitly). Mounts the code read-only and
+# restarts uvicorn when it changes.
+services:
+  api:
+    volumes:
+      - ./app:/app/app:ro
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--no-proxy-headers"]

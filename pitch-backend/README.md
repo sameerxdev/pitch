@@ -4,9 +4,10 @@ Self-hosted backend for the **PITCH** mobile app. Implements the contract docume
 [`BACKEND_API_SPEC.md`](./BACKEND_API_SPEC.md).
 
 - **Stack:** Python 3.12, FastAPI, MongoDB (PyMongo async API), JWT auth, Pydantic v2
-- **Runtime:** Docker + docker-compose (API + MongoDB)
+- **Runtime:** Docker + docker-compose (API + MongoDB; Caddy HTTPS proxy + backups in production)
 - **Base URL:** `http://localhost:8000/api/v1`
-- **Interactive docs:** `http://localhost:8000/docs`
+- **Interactive docs:** `http://localhost:8000/docs` (development only; disabled when `APP_ENV` isn't development)
+- **Production:** see [`DEPLOY.md`](./DEPLOY.md)
 
 ---
 
@@ -20,10 +21,14 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 docker compose up --build
 ```
 
+`docker compose up` loads `docker-compose.yml` plus `docker-compose.override.yml` (development:
+code mounted read-only with auto-reload). Production uses `docker-compose.prod.yml` instead —
+see [`DEPLOY.md`](./DEPLOY.md).
+
 This starts:
 
 - `pitch-api`  → FastAPI on `:8000` (all interfaces by default so phones on the LAN can
-  reach it; set `API_BIND=127.0.0.1` in production behind the HTTPS proxy)
+  reach it), running as the unprivileged `app` user
 - `pitch-mongo` → MongoDB with authentication, reachable only from this machine on
   `127.0.0.1:27017`. On first start it creates the root user and a least-privilege
   `MONGO_APP_USERNAME` (readWrite on `MONGO_DB` only) that the API connects with
@@ -66,6 +71,22 @@ export UPLOAD_DIR=$(pwd)/uploads
 
 uvicorn app.main:app --reload --port 8000
 ```
+
+### Tests
+
+The suite runs the API against a real MongoDB (one throwaway database per run):
+
+```bash
+pip install -r requirements-dev.txt
+docker run -d --rm -p 127.0.0.1:27017:27017 mongo:7
+pytest                                   # TEST_MONGO_URI defaults to mongodb://localhost:27017
+```
+
+### Dependencies
+
+`requirements.in` lists the direct dependencies; `requirements.txt` is the locked,
+hash-pinned set the image installs. To change a version, edit `requirements.in` and run
+`pip-compile --generate-hashes --strip-extras -o requirements.txt requirements.in`.
 
 ---
 
@@ -221,6 +242,9 @@ POST /api/v1/bookings/{booking_id}/complete
 | `APP_ENV` | `development` | `development` enables dev fallbacks for secrets; any other value (e.g. `production`) enforces them |
 | `API_V1_PREFIX` | `/api/v1` | Route prefix |
 | `CORS_ORIGINS` | `*` | Comma-separated list |
+| `ALLOWED_HOSTS` | `*` | Host names the API answers to; set to your domain in production |
+| `TRUSTED_PROXIES` | — | Proxies whose `X-Forwarded-For` is trusted for client IPs (set by `docker-compose.prod.yml`) |
+| `RATE_LIMIT_ENABLED` | `true` | Rate limits and abuse controls; limits listed in `.env.example` and the API spec §1.2.1 |
 | `MONGO_URI` | `mongodb://mongo:27017` | Mongo connection string |
 | `MONGO_DB` | `pitch` | Database name |
 | `JWT_SECRET` | — | Signs access/refresh tokens. **Required outside development** (random, ≥ 32 chars); the app refuses to start otherwise |
@@ -249,7 +273,7 @@ POST /api/v1/bookings/{booking_id}/complete
 | `MAX_UPLOAD_BYTES` | `5242880` | Per-photo size cap (5 MB) |
 | `MAX_REQUEST_BYTES` | `47185920` | Any request body (45 MB); set the proxy's `client_max_body_size` to match |
 | `UPLOAD_DIR` | `/data/uploads` | Persisted via Docker volume |
-| `PUBLIC_MEDIA_BASE_URL` | `http://localhost:8000/media` | Used in returned photo URLs |
+| `PUBLIC_MEDIA_BASE_URL` | `http://localhost:8000/media` | Used in returned photo URLs (production: `https://<domain>/media`, served by Caddy) |
 | `PUSH_ENABLED` | `true` | Send pushes via Expo's push service |
 | `EXPO_PUSH_URL` | `https://exp.host/--/api/v2/push/send` | Expo push endpoint |
 | `PUSH_TIMEOUT_SECONDS` | `8` | Per-request timeout for push sends |
@@ -284,7 +308,8 @@ Open `/docs` for the full interactive schema.
 | `bookings` | per-slot booking; `qr_token` (unique sparse), `status` |
 | `payments` | per-booking; `status` |
 | `reviews` | per-booking unique; ratings + reply |
-| `manager_assignments` | unique `(ground_id, manager_id)`; supports phone-only invites |
+| `manager_assignments` | invites: `status` pending/active/declined/removed; one open invite per `(ground_id, manager_id)`; supports phone-only invites |
+| `rate_limits` | rate-limit counters, TTL via `expires_at` |
 | `otp_codes` | per-phone, TTL via `expires_at` index |
 | `refresh_tokens` | per-user, TTL via `expires_at` index |
 
