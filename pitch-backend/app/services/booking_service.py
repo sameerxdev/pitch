@@ -269,6 +269,11 @@ async def complete_booking(
             "INVALID_BOOKING_STATE",
             "Booking must be in 'arrived' state before completion.",
         )
+    if amount_received > float(booking.get("total_price") or 0):
+        raise validation_error(
+            "Amount received can't be more than the booking's total price.",
+            {"amount_received": [f"max {booking.get('total_price')}"]},
+        )
     now = utcnow()
     result = await db.bookings.update_one(
         {"_id": booking["_id"], "status": "arrived"},

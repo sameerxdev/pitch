@@ -4,6 +4,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from app.schemas.common import MAX_SLOT_PRICE, StrictNumbersModel
+
 BookingStatus = Literal["on_hold", "confirmed", "arrived", "completed", "cancelled", "no_show"]
 
 
@@ -49,6 +51,7 @@ class ArriveBookingBody(BaseModel):
     qr_token: Optional[str] = None
 
 
-class CompleteBookingBody(BaseModel):
+class CompleteBookingBody(StrictNumbersModel):
     payment_method: Literal["cash", "bank_transfer"]
-    amount_received: float = Field(..., ge=0)
+    # Also capped at the booking's total price in booking_service.complete_booking.
+    amount_received: float = Field(..., ge=0, le=MAX_SLOT_PRICE)

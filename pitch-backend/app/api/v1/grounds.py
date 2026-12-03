@@ -8,6 +8,7 @@ from pymongo.asynchronous.database import AsyncDatabase
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
 from app.core.envelope import success
+from app.schemas.common import MAX_HOURLY_RATE
 from app.services import ground_service, slot_service
 
 router = APIRouter(prefix="/grounds", tags=["grounds"])
@@ -17,10 +18,10 @@ router = APIRouter(prefix="/grounds", tags=["grounds"])
 async def list_grounds(
     search: Optional[str] = None,
     city: Optional[str] = None,
-    min_rating: Optional[float] = None,
-    max_price: Optional[float] = None,
-    lat: Optional[float] = None,
-    lng: Optional[float] = None,
+    min_rating: Optional[float] = Query(None, ge=0, le=5, allow_inf_nan=False),
+    max_price: Optional[float] = Query(None, ge=0, le=MAX_HOURLY_RATE, allow_inf_nan=False),
+    lat: Optional[float] = Query(None, ge=-90, le=90, allow_inf_nan=False),
+    lng: Optional[float] = Query(None, ge=-180, le=180, allow_inf_nan=False),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     db: AsyncDatabase = Depends(get_db),

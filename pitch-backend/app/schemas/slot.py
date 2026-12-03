@@ -4,7 +4,7 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.schemas.common import DATE_REGEX
+from app.schemas.common import DATE_REGEX, MAX_HOURLY_RATE, MAX_SLOT_PRICE, StrictNumbersModel
 
 SlotStatus = Literal["available", "on_hold", "booked", "blocked"]
 RateType = Literal["day", "night"]
@@ -22,16 +22,16 @@ class SlotOut(BaseModel):
     hold_expires_at: Optional[str] = None
 
 
-class UpdateSlotBody(BaseModel):
+class UpdateSlotBody(StrictNumbersModel):
     status: Optional[Literal["available", "blocked"]] = None
-    price: Optional[float] = Field(default=None, ge=0)
+    price: Optional[float] = Field(default=None, ge=0, le=MAX_SLOT_PRICE)
 
 
-class SlotTemplateItem(BaseModel):
+class SlotTemplateItem(StrictNumbersModel):
     start_hour: int = Field(..., ge=0, le=23)
     end_hour: int = Field(..., ge=1, le=24)
     rate_type: RateType
-    price: Optional[float] = Field(default=None, ge=0)
+    price: Optional[float] = Field(default=None, ge=0, le=MAX_SLOT_PRICE)
 
     @model_validator(mode="after")
     def _check_range(self):
@@ -40,11 +40,11 @@ class SlotTemplateItem(BaseModel):
         return self
 
 
-class ApplySlotsBody(BaseModel):
+class ApplySlotsBody(StrictNumbersModel):
     from_date: str
     to_date: str
-    hourly_rate_day: float = Field(..., ge=0)
-    hourly_rate_night: float = Field(..., ge=0)
+    hourly_rate_day: float = Field(..., ge=0, le=MAX_HOURLY_RATE)
+    hourly_rate_night: float = Field(..., ge=0, le=MAX_HOURLY_RATE)
     slots: List[SlotTemplateItem]
 
     @field_validator("from_date", "to_date")
