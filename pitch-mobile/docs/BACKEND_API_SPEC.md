@@ -459,7 +459,9 @@ Use `date` **or** `from`+`to`.
 
 **Rules:**
 
-- Allowed before slot start (policy: until `arrived` or until slot start − X hours).
+- Only `on_hold` and `confirmed` bookings, and only before the slot starts (slot times are
+  Pakistan time, UTC+5). Anything else → `422 CANCEL_NOT_ALLOWED`. A stricter
+  "slot start − X hours" cutoff is pending the cancellation-policy decision.
 - Release slot to `available`.
 - Refund advance per payment policy.
 

@@ -140,9 +140,13 @@ async def get_booking(db: AsyncIOMotorDatabase, booking_id: str, *, user: dict) 
 
 async def cancel_booking(db: AsyncIOMotorDatabase, player: dict, booking_id: str) -> dict:
     booking = await get_booking(db, booking_id, user=player)
-    if booking.get("status") in ("completed", "cancelled", "arrived"):
+    if booking.get("status") not in ("on_hold", "confirmed"):
         raise business_rule("CANCEL_NOT_ALLOWED", f"Cannot cancel a {booking['status']} booking.")
     now = utcnow()
+    # Once the slot has started the booking can't be cancelled (or refunded).
+    # The cancellation-policy cutoff (sc-57) will tighten this further.
+    if slot_time(booking["slot_date"], booking["start_hour"]) <= now:
+        raise business_rule("CANCEL_NOT_ALLOWED", "This slot has already started and can no longer be cancelled.")
     await db.bookings.update_one(
         {"_id": booking["_id"]},
         {"$set": {"status": "cancelled", "cancelled_at": now, "cancellation_reason": "Cancelled by player"}},

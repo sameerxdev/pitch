@@ -19,6 +19,7 @@ import type { Booking } from "@/api/types";
 import { Text } from "@/components/ui/Typography";
 import { Icon, IconBadge } from "@/components/ui/Icon";
 import { colors, fonts } from "@/constants/colors";
+import { hasSlotStarted } from "@/utils/slotTime";
 
 type TabKey = "upcoming" | "past" | "cancelled";
 
@@ -67,8 +68,10 @@ export default function PlayerBookingsScreen() {
     );
   }
 
-  const canCancel = (status: Booking["status"]) =>
-    status === "on_hold" || status === "confirmed";
+  // Matches the backend: only held/confirmed bookings whose slot hasn't started.
+  const canCancel = (item: Booking) =>
+    (item.status === "on_hold" || item.status === "confirmed") &&
+    !hasSlotStarted(item.slot_date, item.start_hour);
 
   return (
     <SafeAreaView
@@ -159,7 +162,7 @@ export default function PlayerBookingsScreen() {
 
               {(item.status === "confirmed" ||
                 item.status === "arrived" ||
-                canCancel(item.status) ||
+                canCancel(item) ||
                 (item.status === "completed" && !item.review_submitted)) && (
                 <View style={styles.actions}>
                   {(item.status === "confirmed" || item.status === "arrived") && (
@@ -180,7 +183,7 @@ export default function PlayerBookingsScreen() {
                       <Text style={[styles.actionText, { color: colors.accent }]}>Leave review</Text>
                     </TouchableOpacity>
                   )}
-                  {canCancel(item.status) && (
+                  {canCancel(item) && (
                     <TouchableOpacity
                       style={styles.action}
                       onPress={() => handleCancel(item)}
