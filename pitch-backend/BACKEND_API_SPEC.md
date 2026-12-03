@@ -64,7 +64,23 @@ Error responses:
 ```
 
 - `details` is optional; map field names to string arrays for validation errors.
-- HTTP status: `400` validation, `401` unauthenticated, `403` forbidden, `404` not found, `409` conflict, `422` business rule violation.
+- HTTP status: `400` validation, `401` unauthenticated, `403` forbidden, `404` not found, `409` conflict, `422` business rule violation, `429` rate limited.
+- Money inputs reject `Infinity`/`NaN`; hourly rates are capped at 100,000 and slot
+  prices / amounts at 2,500,000 PKR (`400`).
+
+### 1.2.1 Rate limits
+
+`429 RATE_LIMITED` (with a `Retry-After` header and `details.retry_after_seconds`) when a
+limit is exceeded. Defaults (all configurable, see `.env.example`):
+
+| What | Limit |
+|---|---|
+| `POST /auth/request-otp` | 5 per IP per 10 min, plus per-phone cooldown/hourly cap (`422 OTP_COOLDOWN` / `OTP_RATE_LIMITED`) |
+| SMS codes sent, platform-wide | 600 per day → `429 OTP_DAILY_CAP` |
+| `POST /auth/verify-otp` | 20 per IP per 10 min; 10 per phone per hour |
+| `POST /auth/refresh` | 60 per IP per 10 min |
+| `POST /bookings` | 20 per player per hour; at most **2** unpaid holds at once (`422 TOO_MANY_HOLDS`) |
+| Uploads (`POST /reviews`, `POST /owner/grounds`) | 20 per user per hour |
 
 ### 1.3 Pagination
 

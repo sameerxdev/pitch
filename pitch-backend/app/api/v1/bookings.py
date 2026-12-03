@@ -8,6 +8,7 @@ from pymongo.asynchronous.database import AsyncDatabase
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_manager, require_player
 from app.core.envelope import success
+from app.core.ratelimit import limit_by_user
 from app.schemas.booking import (
     ArriveBookingBody,
     CompleteBookingBody,
@@ -20,7 +21,10 @@ from app.services.serializers import booking_to_out
 router = APIRouter(prefix="/bookings", tags=["bookings"])
 
 
-@router.post("")
+@router.post(
+    "",
+    dependencies=[Depends(limit_by_user("booking-create", "BOOKINGS_PER_USER_PER_HOUR", 3600, require_player))],
+)
 async def create_booking(
     body: CreateBookingBody,
     player=Depends(require_player),

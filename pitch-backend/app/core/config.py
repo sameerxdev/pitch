@@ -68,6 +68,20 @@ class Settings(BaseSettings):
     # Replace with each gateway's own signature check when wiring them (sc-50).
     PAYMENT_WEBHOOK_SECRET: str = ""
 
+    # Abuse controls (sc-83). Counters live in Mongo (`rate_limits`).
+    RATE_LIMIT_ENABLED: bool = True
+    # Comma-separated IPs of reverse proxies whose X-Forwarded-For is trusted
+    # (e.g. "127.0.0.1" or the Docker gateway when Caddy runs on the host).
+    TRUSTED_PROXIES: str = ""
+    OTP_REQUESTS_PER_IP: int = 5          # per 10 minutes
+    OTP_VERIFY_PER_IP: int = 20           # per 10 minutes
+    OTP_VERIFY_PER_PHONE: int = 10        # per hour, across codes
+    # Stay under the SMS SIM's daily send limit (carriers block around 750/day).
+    OTP_DAILY_SMS_CAP: int = 600
+    MAX_ACTIVE_HOLDS_PER_PLAYER: int = 2
+    BOOKINGS_PER_USER_PER_HOUR: int = 20
+    UPLOADS_PER_USER_PER_HOUR: int = 20
+
     HOLD_DURATION_SECONDS: int = 600
     PLAYER_MAX_BOOKING_DAYS_AHEAD: int = 14
     QR_SCAN_WINDOW_MINUTES: int = 30
@@ -108,6 +122,10 @@ class Settings(BaseSettings):
         if not self.is_development and self.JWT_SECRET == self.QR_SECRET:
             raise ValueError("QR_SECRET must differ from JWT_SECRET.")
         return self
+
+    @property
+    def trusted_proxies_list(self) -> List[str]:
+        return [p.strip() for p in (self.TRUSTED_PROXIES or "").split(",") if p.strip()]
 
     @property
     def cors_origins_list(self) -> List[str]:

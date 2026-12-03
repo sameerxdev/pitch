@@ -147,6 +147,8 @@ async def ensure_indexes() -> None:
     await db.otp_requests.create_index([("phone", 1), ("created_at", -1)])
     await db.otp_requests.create_index("expires_at", expireAfterSeconds=0)
 
+    await db.rate_limits.create_index("expires_at", expireAfterSeconds=0)
+
     await db.refresh_tokens.create_index("token_hash", unique=True)
     await db.refresh_tokens.create_index("user_id")
     await db.refresh_tokens.create_index("expires_at", expireAfterSeconds=0)

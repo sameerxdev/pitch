@@ -10,6 +10,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import require_owner
 from app.core.envelope import success
+from app.core.ratelimit import limit_by_user
 from app.core.exceptions import validation_error
 from app.schemas.ground import (
     ALLOWED_FACILITIES,
@@ -46,7 +47,10 @@ def _parse_facilities(raw: Optional[str]) -> List[str]:
     return [v.strip() for v in raw.split(",") if v.strip()]
 
 
-@router.post("/grounds")
+@router.post(
+    "/grounds",
+    dependencies=[Depends(limit_by_user("uploads", "UPLOADS_PER_USER_PER_HOUR", 3600))],
+)
 async def create_ground(
     name: str = Form(...),
     city: str = Form(...),

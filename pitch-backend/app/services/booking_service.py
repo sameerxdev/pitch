@@ -47,6 +47,16 @@ async def create_booking(db: AsyncDatabase, player: dict, slot_id: str, ground_i
         )
 
     now = utcnow()
+    # Stop one account from holding every slot (and renewing every 10 minutes).
+    active_holds = await db.bookings.count_documents(
+        {"player_id": player["_id"], "status": "on_hold", "hold_expires_at": {"$gt": now}}
+    )
+    if active_holds >= settings.MAX_ACTIVE_HOLDS_PER_PLAYER:
+        raise business_rule(
+            "TOO_MANY_HOLDS",
+            "Finish paying for the slots you're holding before holding another.",
+            {"max_active_holds": settings.MAX_ACTIVE_HOLDS_PER_PLAYER},
+        )
     hold_expires = now + timedelta(seconds=settings.HOLD_DURATION_SECONDS)
 
     # Atomic hold: only if slot is currently available. The slot records which

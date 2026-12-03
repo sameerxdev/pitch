@@ -25,6 +25,8 @@ from app.core.security import (
     utcnow,
     verify_secret,
 )
+from app.core import ratelimit
+from app.core.exceptions import AppError
 from app.services import sms_service
 from app.utils.ids import to_oid
 
@@ -76,6 +78,16 @@ async def request_otp(db: AsyncDatabase, phone: str) -> dict:
         # OTP service disabled — verify-otp will accept any code.
         return {"expires_in": settings.OTP_TTL_SECONDS, "debug_otp": "bypass"}
     await _enforce_otp_rate_limit(db, phone)
+    # Platform-wide daily cap: protects the SMS SIM from being blocked by the
+    # carrier (and real people from spam) when someone cycles random numbers.
+    try:
+        await ratelimit.hit(
+            db, "otp-sms-daily", "all", limit=settings.OTP_DAILY_SMS_CAP, window_seconds=86400,
+            code="OTP_DAILY_CAP", message="We can't send more codes right now. Please try again later.",
+        )
+    except AppError:
+        logger.error("OTP daily SMS cap (%d) reached; refusing to send more codes today", settings.OTP_DAILY_SMS_CAP)
+        raise
     code = _gen_otp(settings.OTP_LENGTH)
     expires_at = utcnow() + timedelta(seconds=settings.OTP_TTL_SECONDS)
     await db.otp_codes.delete_many({"phone": phone})
@@ -137,6 +149,8 @@ async def _consume_otp(db: AsyncDatabase, phone: str, otp: str) -> None:
 
 async def verify_otp(db: AsyncDatabase, phone: str, otp: str) -> dict:
     if not settings.AUTH_BYPASS_OTP:
+        # Per phone across codes, on top of the per-code attempt limit.
+        await ratelimit.hit(db, "otp-verify-phone", phone, limit=settings.OTP_VERIFY_PER_PHONE, window_seconds=3600)
         await _consume_otp(db, phone, otp)
 
     user = await db.users.find_one({"phone": phone})

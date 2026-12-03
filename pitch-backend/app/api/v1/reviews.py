@@ -10,6 +10,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_player
 from app.core.envelope import success
+from app.core.ratelimit import limit_by_user
 from app.core.exceptions import validation_error
 from app.schemas.review import ReplyReviewBody, SubmitReviewBody
 from app.services import review_service
@@ -18,7 +19,10 @@ from app.utils.files import delete_uploaded, save_images
 router = APIRouter(prefix="/reviews", tags=["reviews"])
 
 
-@router.post("")
+@router.post(
+    "",
+    dependencies=[Depends(limit_by_user("uploads", "UPLOADS_PER_USER_PER_HOUR", 3600))],
+)
 async def submit_review(
     booking_id: str = Form(...),
     overall_rating: int = Form(...),

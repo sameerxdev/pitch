@@ -19,7 +19,7 @@ async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
         "data": None,
         "error": {"code": exc.code, "message": exc.message, "details": exc.details},
     }
-    return JSONResponse(body, status_code=exc.status_code)
+    return JSONResponse(body, status_code=exc.status_code, headers=getattr(exc, "headers", None))
 
 
 async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
