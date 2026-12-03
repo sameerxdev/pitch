@@ -9,7 +9,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.exceptions import business_rule, not_found, validation_error
 from app.core.security import utcnow
@@ -29,7 +29,7 @@ def _regex(value: str) -> dict:
 # ---- Grounds ----------------------------------------------------------------
 
 async def list_grounds(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     *,
     status: Optional[str] = None,
     search: Optional[str] = None,
@@ -72,7 +72,7 @@ async def list_grounds(
 
 
 async def set_ground_status(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     ground_id: str,
     *,
     status: str,
@@ -103,7 +103,7 @@ async def set_ground_status(
 # ---- Users ------------------------------------------------------------------
 
 async def list_users(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     *,
     role: Optional[str] = None,
     search: Optional[str] = None,
@@ -137,7 +137,7 @@ async def list_users(
 
 
 async def update_user(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     admin: dict,
     user_id: str,
     *,
@@ -182,7 +182,7 @@ async def update_user(
 # ---- Review moderation ------------------------------------------------------
 
 async def list_reviews(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     *,
     ground_id: Optional[str] = None,
     visible: Optional[bool] = None,
@@ -207,7 +207,7 @@ async def list_reviews(
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
-async def set_review_visibility(db: AsyncIOMotorDatabase, review_id: str, *, is_visible: bool) -> dict:
+async def set_review_visibility(db: AsyncDatabase, review_id: str, *, is_visible: bool) -> dict:
     review = await db.reviews.find_one({"_id": to_oid(review_id)})
     if not review:
         raise not_found("Review not found.")
@@ -220,13 +220,13 @@ async def set_review_visibility(db: AsyncIOMotorDatabase, review_id: str, *, is_
     return review_to_out(review)
 
 
-async def _recalc_ground_rating(db: AsyncIOMotorDatabase, ground_id) -> None:
+async def _recalc_ground_rating(db: AsyncDatabase, ground_id) -> None:
     pipeline = [
         {"$match": {"ground_id": ground_id, "is_visible": True}},
         {"$group": {"_id": "$ground_id", "avg": {"$avg": "$overall_rating"}, "count": {"$sum": 1}}},
     ]
     doc = None
-    async for d in db.reviews.aggregate(pipeline):
+    async for d in await db.reviews.aggregate(pipeline):
         doc = d
         break
     await db.grounds.update_one(
@@ -241,7 +241,7 @@ async def _recalc_ground_rating(db: AsyncIOMotorDatabase, ground_id) -> None:
 # ---- Platform analytics -----------------------------------------------------
 
 async def get_platform_analytics(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     *,
     period: str = "week",
     anchor: Optional[str] = None,
@@ -281,7 +281,7 @@ async def get_platform_analytics(
         },
     ]
     period_metrics = {"bookings": 0, "gross_value": 0.0, "collected": 0.0}
-    async for doc in db.bookings.aggregate(revenue_pipeline):
+    async for doc in await db.bookings.aggregate(revenue_pipeline):
         period_metrics = {
             "bookings": int(doc.get("bookings", 0)),
             "gross_value": float(doc.get("gross_value", 0)),
@@ -289,13 +289,13 @@ async def get_platform_analytics(
         }
 
     status_breakdown: dict[str, int] = {}
-    async for doc in db.bookings.aggregate(
+    async for doc in await db.bookings.aggregate(
         [{"$match": window}, {"$group": {"_id": "$status", "count": {"$sum": 1}}}]
     ):
         status_breakdown[doc["_id"] or "unknown"] = int(doc["count"])
 
     daily = {d: 0 for d in days}
-    async for doc in db.bookings.aggregate(
+    async for doc in await db.bookings.aggregate(
         [
             {"$match": {**window, "status": {"$nin": ["cancelled"]}}},
             {
@@ -310,7 +310,7 @@ async def get_platform_analytics(
             daily[doc["_id"]] = int(doc["count"])
 
     top_grounds = []
-    async for doc in db.bookings.aggregate(
+    async for doc in await db.bookings.aggregate(
         [
             {"$match": {**window, "status": {"$nin": ["cancelled"]}}},
             {

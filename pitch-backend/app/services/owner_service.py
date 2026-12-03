@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import List, Optional
 
 from bson import ObjectId
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.exceptions import conflict, not_found
 from app.core.security import utcnow
@@ -21,7 +21,7 @@ def _trend(current: float, previous: float) -> float:
 
 
 async def _aggregate_metrics(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     ground_ids: List[ObjectId],
     start: datetime,
     end: datetime,
@@ -46,7 +46,7 @@ async def _aggregate_metrics(
             }
         },
     ]
-    async for d in db.bookings.aggregate(pipeline):
+    async for d in await db.bookings.aggregate(pipeline):
         return {
             "bookings_count": int(d.get("bookings_count", 0)),
             "estimated_revenue": float(d.get("estimated_revenue", 0)),
@@ -56,7 +56,7 @@ async def _aggregate_metrics(
 
 
 async def get_analytics(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     owner_id: ObjectId,
     *,
     period: str,
@@ -110,7 +110,7 @@ async def get_analytics(
                 }
             },
         ]
-        async for d in db.bookings.aggregate(pipeline):
+        async for d in await db.bookings.aggregate(pipeline):
             daily[d["_id"]] = int(d.get("count", 0))
     daily_volume = [{"date": d, "count": c} for d, c in daily.items()]
 
@@ -136,7 +136,7 @@ async def get_analytics(
     return {"period": period_metrics, "daily_volume": daily_volume, "per_ground": per_ground}
 
 
-async def list_assignments(db: AsyncIOMotorDatabase, ground_id: str) -> List[dict]:
+async def list_assignments(db: AsyncDatabase, ground_id: str) -> List[dict]:
     gid = to_oid(ground_id)
     ground = await db.grounds.find_one({"_id": gid})
     if not ground:
@@ -149,7 +149,7 @@ async def list_assignments(db: AsyncIOMotorDatabase, ground_id: str) -> List[dic
     return out
 
 
-async def assign_manager(db: AsyncIOMotorDatabase, ground_id: str, phone: str) -> dict:
+async def assign_manager(db: AsyncDatabase, ground_id: str, phone: str) -> dict:
     gid = to_oid(ground_id)
     ground = await db.grounds.find_one({"_id": gid})
     if not ground:
@@ -190,7 +190,7 @@ async def assign_manager(db: AsyncIOMotorDatabase, ground_id: str, phone: str) -
     return assignment_to_out(doc, ground, manager_user)
 
 
-async def remove_manager(db: AsyncIOMotorDatabase, ground_id: str, manager_id: str) -> None:
+async def remove_manager(db: AsyncDatabase, ground_id: str, manager_id: str) -> None:
     """Deactivate an assignment.
 
     `manager_id` accepts either a user id or the assignment's own id — invites

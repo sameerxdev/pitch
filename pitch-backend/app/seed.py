@@ -1036,7 +1036,7 @@ async def recalc_ratings(db) -> None:
     # Same aggregation as review_service._recalc_ground_rating.
     async for ground in db.grounds.find({}, {"_id": 1}):
         doc = None
-        async for d in db.reviews.aggregate([
+        async for d in await db.reviews.aggregate([
             {"$match": {"ground_id": ground["_id"], "is_visible": True}},
             {"$group": {"_id": "$ground_id", "avg": {"$avg": "$overall_rating"}, "count": {"$sum": 1}}},
         ]):

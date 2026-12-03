@@ -3,7 +3,7 @@
 Self-hosted backend for the **PITCH** mobile app. Implements the contract documented in
 [`BACKEND_API_SPEC.md`](./BACKEND_API_SPEC.md).
 
-- **Stack:** Python 3.12, FastAPI, MongoDB (Motor async driver), JWT auth, Pydantic v2
+- **Stack:** Python 3.12, FastAPI, MongoDB (PyMongo async API), JWT auth, Pydantic v2
 - **Runtime:** Docker + docker-compose (API + MongoDB)
 - **Base URL:** `http://localhost:8000/api/v1`
 - **Interactive docs:** `http://localhost:8000/docs`

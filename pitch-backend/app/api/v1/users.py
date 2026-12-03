@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
@@ -22,7 +22,7 @@ async def get_me(user: dict = Depends(get_current_user)):
 async def update_me(
     body: UpdateUserBody,
     user: dict = Depends(get_current_user),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     update = body.model_dump(exclude_unset=True)
     if update:
@@ -35,7 +35,7 @@ async def update_me(
 @router.delete("/me")
 async def delete_me(
     user: dict = Depends(get_current_user),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     await db.users.update_one(
         {"_id": user["_id"]},

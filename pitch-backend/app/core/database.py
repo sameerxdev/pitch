@@ -2,23 +2,24 @@ from __future__ import annotations
 
 from typing import Optional
 
-from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
+from pymongo import AsyncMongoClient
 from pymongo import GEOSPHERE
+from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import OperationFailure
 
 from app.core.config import settings
 
 
 class MongoState:
-    client: Optional[AsyncIOMotorClient] = None
-    db: Optional[AsyncIOMotorDatabase] = None
+    client: Optional[AsyncMongoClient] = None
+    db: Optional[AsyncDatabase] = None
 
 
 mongo = MongoState()
 
 
 async def connect_mongo() -> None:
-    mongo.client = AsyncIOMotorClient(settings.MONGO_URI, uuidRepresentation="standard")
+    mongo.client = AsyncMongoClient(settings.MONGO_URI, uuidRepresentation="standard")
     mongo.db = mongo.client[settings.MONGO_DB]
     await ensure_indexes()
     await backfill_ground_locations()
@@ -26,12 +27,12 @@ async def connect_mongo() -> None:
 
 async def close_mongo() -> None:
     if mongo.client is not None:
-        mongo.client.close()
+        await mongo.client.close()
         mongo.client = None
         mongo.db = None
 
 
-def get_db() -> AsyncIOMotorDatabase:
+def get_db() -> AsyncDatabase:
     if mongo.db is None:
         raise RuntimeError("MongoDB is not initialized")
     return mongo.db

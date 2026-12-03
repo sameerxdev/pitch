@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import jwt
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 from pymongo import ReturnDocument
 
 from app.core.config import settings
@@ -35,7 +35,7 @@ def _gen_otp(length: int) -> str:
     return "".join(str(secrets.randbelow(10)) for _ in range(length))
 
 
-async def _enforce_otp_rate_limit(db: AsyncIOMotorDatabase, phone: str) -> None:
+async def _enforce_otp_rate_limit(db: AsyncDatabase, phone: str) -> None:
     """Throttle OTP sends per phone: a short resend cooldown plus an hourly cap.
 
     Requests are logged in `otp_requests`, which carries a TTL index on
@@ -71,7 +71,7 @@ async def _enforce_otp_rate_limit(db: AsyncIOMotorDatabase, phone: str) -> None:
     )
 
 
-async def request_otp(db: AsyncIOMotorDatabase, phone: str) -> dict:
+async def request_otp(db: AsyncDatabase, phone: str) -> dict:
     if settings.AUTH_BYPASS_OTP:
         # OTP service disabled — verify-otp will accept any code.
         return {"expires_in": settings.OTP_TTL_SECONDS, "debug_otp": "bypass"}
@@ -103,7 +103,7 @@ async def request_otp(db: AsyncIOMotorDatabase, phone: str) -> dict:
     return out
 
 
-async def _consume_otp(db: AsyncIOMotorDatabase, phone: str, otp: str) -> None:
+async def _consume_otp(db: AsyncDatabase, phone: str, otp: str) -> None:
     """Check an OTP, counting the attempt atomically *before* comparing.
 
     Reserving the attempt with one find_one_and_update means concurrent guesses
@@ -135,7 +135,7 @@ async def _consume_otp(db: AsyncIOMotorDatabase, phone: str, otp: str) -> None:
         raise validation_error("OTP not requested or expired.")
 
 
-async def verify_otp(db: AsyncIOMotorDatabase, phone: str, otp: str) -> dict:
+async def verify_otp(db: AsyncDatabase, phone: str, otp: str) -> dict:
     if not settings.AUTH_BYPASS_OTP:
         await _consume_otp(db, phone, otp)
 
@@ -187,7 +187,7 @@ async def verify_otp(db: AsyncIOMotorDatabase, phone: str, otp: str) -> dict:
     return {"user": user, **tokens}
 
 
-async def _issue_tokens(db: AsyncIOMotorDatabase, user_id: str) -> dict:
+async def _issue_tokens(db: AsyncDatabase, user_id: str) -> dict:
     access = create_access_token(user_id)
     refresh, refresh_expires = create_refresh_token(user_id)
     await db.refresh_tokens.insert_one(
@@ -201,7 +201,7 @@ async def _issue_tokens(db: AsyncIOMotorDatabase, user_id: str) -> dict:
     return {"access_token": access, "refresh_token": refresh}
 
 
-async def refresh_tokens(db: AsyncIOMotorDatabase, refresh_token: str) -> dict:
+async def refresh_tokens(db: AsyncDatabase, refresh_token: str) -> dict:
     try:
         payload = decode_token(refresh_token)
     except jwt.PyJWTError:
@@ -220,7 +220,7 @@ async def refresh_tokens(db: AsyncIOMotorDatabase, refresh_token: str) -> dict:
     return await _issue_tokens(db, user_id)
 
 
-async def logout(db: AsyncIOMotorDatabase, user_id: str, refresh_token: Optional[str] = None) -> None:
+async def logout(db: AsyncDatabase, user_id: str, refresh_token: Optional[str] = None) -> None:
     if refresh_token:
         await db.refresh_tokens.delete_one({"token_hash": hash_secret(refresh_token)})
     else:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
@@ -23,13 +23,13 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 @router.post("/request-otp")
-async def request_otp(body: RequestOtpBody, db: AsyncIOMotorDatabase = Depends(get_db)):
+async def request_otp(body: RequestOtpBody, db: AsyncDatabase = Depends(get_db)):
     result = await auth_service.request_otp(db, body.phone)
     return success(RequestOtpResponse(**result).model_dump(exclude_none=True))
 
 
 @router.post("/verify-otp")
-async def verify_otp(body: VerifyOtpBody, db: AsyncIOMotorDatabase = Depends(get_db)):
+async def verify_otp(body: VerifyOtpBody, db: AsyncDatabase = Depends(get_db)):
     result = await auth_service.verify_otp(db, body.phone, body.otp)
     payload = VerifyOtpResponse(
         access_token=result["access_token"],
@@ -40,14 +40,14 @@ async def verify_otp(body: VerifyOtpBody, db: AsyncIOMotorDatabase = Depends(get
 
 
 @router.post("/refresh")
-async def refresh(body: RefreshBody, db: AsyncIOMotorDatabase = Depends(get_db)):
+async def refresh(body: RefreshBody, db: AsyncDatabase = Depends(get_db)):
     result = await auth_service.refresh_tokens(db, body.refresh_token)
     return success(RefreshResponse(**result).model_dump())
 
 
 @router.post("/logout")
 async def logout(
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
     user=Depends(get_current_user),
     x_refresh_token: Optional[str] = Header(default=None, alias="X-Refresh-Token"),
 ):

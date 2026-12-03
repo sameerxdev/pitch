@@ -6,7 +6,7 @@ from typing import Optional
 
 import jwt
 from bson import ObjectId
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.config import settings
 from app.core.exceptions import business_rule, forbidden, not_found, validation_error
@@ -22,7 +22,7 @@ def calculate_advance(total_price: float, advance_percent: int) -> float:
     return float(math.ceil(raw / 10) * 10)
 
 
-async def create_booking(db: AsyncIOMotorDatabase, player: dict, slot_id: str, ground_id: str) -> dict:
+async def create_booking(db: AsyncDatabase, player: dict, slot_id: str, ground_id: str) -> dict:
     sid = to_oid(slot_id)
     gid = to_oid(ground_id)
     slot = await db.slots.find_one({"_id": sid})
@@ -108,7 +108,7 @@ async def create_booking(db: AsyncIOMotorDatabase, player: dict, slot_id: str, g
 
 
 async def list_my_bookings(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     player_id: ObjectId,
     *,
     status: Optional[str] = None,
@@ -126,7 +126,7 @@ async def list_my_bookings(
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
-async def get_booking(db: AsyncIOMotorDatabase, booking_id: str, *, user: dict) -> dict:
+async def get_booking(db: AsyncDatabase, booking_id: str, *, user: dict) -> dict:
     booking = await db.bookings.find_one({"_id": to_oid(booking_id)})
     if not booking:
         raise not_found("Booking not found.")
@@ -149,7 +149,7 @@ async def get_booking(db: AsyncIOMotorDatabase, booking_id: str, *, user: dict) 
     return booking
 
 
-async def cancel_booking(db: AsyncIOMotorDatabase, player: dict, booking_id: str) -> dict:
+async def cancel_booking(db: AsyncDatabase, player: dict, booking_id: str) -> dict:
     booking = await get_booking(db, booking_id, user=player)
     if booking.get("status") not in ("on_hold", "confirmed"):
         raise business_rule("CANCEL_NOT_ALLOWED", f"Cannot cancel a {booking['status']} booking.")
@@ -186,7 +186,7 @@ async def cancel_booking(db: AsyncIOMotorDatabase, player: dict, booking_id: str
 
 
 async def arrive_booking(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     manager: dict,
     booking_id: str,
     *,
@@ -249,7 +249,7 @@ async def arrive_booking(
 
 
 async def complete_booking(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     manager: dict,
     booking_id: str,
     *,

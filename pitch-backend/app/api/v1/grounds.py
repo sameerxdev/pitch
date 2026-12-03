@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
@@ -23,7 +23,7 @@ async def list_grounds(
     lng: Optional[float] = None,
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
     _user: dict = Depends(get_current_user),
 ):
     data = await ground_service.list_grounds_public(
@@ -43,7 +43,7 @@ async def list_grounds(
 @router.get("/{ground_id}")
 async def ground_detail(
     ground_id: str,
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
     _user: dict = Depends(get_current_user),
 ):
     return success(await ground_service.get_ground_detail(db, ground_id, public=True))
@@ -55,7 +55,7 @@ async def list_slots(
     date: Optional[str] = None,
     from_: Optional[str] = Query(default=None, alias="from"),
     to: Optional[str] = None,
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
     _user: dict = Depends(get_current_user),
 ):
     slots = await slot_service.list_slots(
@@ -74,7 +74,7 @@ async def public_reviews(
     ground_id: str,
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
     _user: dict = Depends(get_current_user),
 ):
     from app.utils.ids import to_oid

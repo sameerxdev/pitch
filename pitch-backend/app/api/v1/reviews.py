@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 from pydantic import ValidationError
 
 from app.core.config import settings
@@ -29,7 +29,7 @@ async def submit_review(
     review_text: Optional[str] = Form(default=None),
     photos: Optional[List[UploadFile]] = File(default=None),
     player=Depends(require_player),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     # 1. Validate the fields (ratings 1-5, text <= 1000 chars).
     try:
@@ -62,6 +62,6 @@ async def reply(
     review_id: str,
     body: ReplyReviewBody,
     user=Depends(get_current_user),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     return success(await review_service.reply_to_review(db, user, review_id, body.reply_text))

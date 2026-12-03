@@ -4,7 +4,7 @@ import hmac
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.config import settings
 from app.core.database import get_db
@@ -35,7 +35,7 @@ def verify_webhook(x_webhook_secret: Optional[str] = Header(default=None)) -> No
 async def initiate(
     body: InitiatePaymentBody,
     player=Depends(require_player),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     result = await payment_service.initiate_payment(db, player, body.booking_id, body.method)
     return success(InitiatePaymentResponse(**result).model_dump())
@@ -45,12 +45,12 @@ async def initiate(
 async def status(
     payment_id: str,
     user=Depends(get_current_user),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     return success(await payment_service.get_payment(db, payment_id, user=user))
 
 
-async def _handle_webhook(body: WebhookBody, db: AsyncIOMotorDatabase):
+async def _handle_webhook(body: WebhookBody, db: AsyncDatabase):
     if body.status == "completed":
         return success(await payment_service.mark_payment_completed(db, body.payment_id, body.gateway_txn_id))
     if body.status == "failed":
@@ -59,10 +59,10 @@ async def _handle_webhook(body: WebhookBody, db: AsyncIOMotorDatabase):
 
 
 @router.post("/webhooks/jazzcash", dependencies=[Depends(verify_webhook)])
-async def webhook_jazzcash(body: WebhookBody, db: AsyncIOMotorDatabase = Depends(get_db)):
+async def webhook_jazzcash(body: WebhookBody, db: AsyncDatabase = Depends(get_db)):
     return await _handle_webhook(body, db)
 
 
 @router.post("/webhooks/easypaisa", dependencies=[Depends(verify_webhook)])
-async def webhook_easypaisa(body: WebhookBody, db: AsyncIOMotorDatabase = Depends(get_db)):
+async def webhook_easypaisa(body: WebhookBody, db: AsyncDatabase = Depends(get_db)):
     return await _handle_webhook(body, db)
