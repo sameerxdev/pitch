@@ -270,5 +270,7 @@ async def complete_booking(
     return booking_to_out(booking)
 
 
-def issue_qr_token(booking_id: str, ground_id: str) -> str:
-    return create_qr_token(booking_id, ground_id)
+def issue_qr_token(booking: dict) -> str:
+    return create_qr_token(
+        str(booking["_id"]), str(booking["ground_id"]), booking["slot_date"], booking["end_hour"]
+    )

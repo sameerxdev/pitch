@@ -120,7 +120,7 @@ async def mark_payment_completed(
             payment_id, payment["booking_id"], booking.get("status") if booking else "missing",
         )
     if confirmable:
-        qr_token = issue_qr_token(str(booking["_id"]), str(booking["ground_id"]))
+        qr_token = issue_qr_token(booking)
         await db.bookings.update_one(
             {"_id": booking["_id"]},
             {

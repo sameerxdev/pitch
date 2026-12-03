@@ -199,12 +199,14 @@ POST /api/v1/bookings/{booking_id}/complete
 
 | Variable | Default | Notes |
 |---|---|---|
-| `APP_ENV` | `development` | Free-form |
+| `APP_ENV` | `development` | `development` enables dev fallbacks for secrets; any other value (e.g. `production`) enforces them |
 | `API_V1_PREFIX` | `/api/v1` | Route prefix |
 | `CORS_ORIGINS` | `*` | Comma-separated list |
 | `MONGO_URI` | `mongodb://mongo:27017` | Mongo connection string |
 | `MONGO_DB` | `pitch` | Database name |
-| `JWT_SECRET` | `change_me...` | **Override in production** |
+| `JWT_SECRET` | — | Signs access/refresh tokens. **Required outside development** (random, ≥ 32 chars); the app refuses to start otherwise |
+| `QR_SECRET` | — | Signs gate QR tokens; same rules as `JWT_SECRET` and must differ from it |
+| `QR_TOKEN_GRACE_HOURS` | `6` | QR tokens expire this long after the slot ends |
 | `ACCESS_TOKEN_TTL_MINUTES` | `60` | |
 | `REFRESH_TOKEN_TTL_DAYS` | `30` | |
 | `OTP_LENGTH` | `6` | |

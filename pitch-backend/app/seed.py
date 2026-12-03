@@ -615,7 +615,7 @@ class Ledger:
         if rng.random() < 0.06:
             self._payment(booking, status="failed", at=created_at + timedelta(minutes=rng.uniform(0.5, 2)))
         payment = self._payment(booking, status="completed", at=paid_at)
-        qr = create_qr_token(str(booking["_id"]), str(ground["_id"]))
+        qr = create_qr_token(str(booking["_id"]), str(ground["_id"]), booking["slot_date"], booking["end_hour"])
         booking.update(status="confirmed", qr_code=qr, qr_token=qr, hold_expires_at=None, updated_at=paid_at)
         slot.update(status="booked", updated_at=paid_at)
         self.busy.setdefault(player["_id"], []).append((day, start, end))

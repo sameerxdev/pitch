@@ -78,7 +78,8 @@ OTP-based, phone-only. Spec defines a request → verify → JWT-pair flow.
 - **OTP storage:** Hashed via SHA-256 in `otp_codes`. TTL index on `expires_at` auto-cleans.
 - **Access token:** JWT, 60-min default, `sub = user_id`, `type = "access"`.
 - **Refresh token:** JWT issued at verify time. Its **hash** is stored in `refresh_tokens` with the same expiry; refresh rotates the row.
-- **QR token:** A separate JWT (`type = "qr"`) issued on payment completion, embedded in `booking.qr_code`. Validated on `POST /bookings/{id}/arrive` against subject, ground, and ±30 min time window.
+- **QR token:** A separate JWT (`type = "qr"`, `aud = "pitch-gate"`) issued on payment completion and embedded in `booking.qr_code`. Signed with its own `QR_SECRET` (never `JWT_SECRET`), and expires `QR_TOKEN_GRACE_HOURS` after the slot ends. Validated on `POST /bookings/{id}/arrive` against subject, ground, and ±30 min time window.
+- **Secrets:** outside `APP_ENV=development` the app refuses to start unless `JWT_SECRET` and `QR_SECRET` are set, ≥ 32 characters, not a known default, and different from each other. In development, empty values fall back to fixed dev-only secrets.
 
 ### Dev shortcuts
 

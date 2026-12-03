@@ -3,8 +3,14 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import List
 
-from pydantic import Field
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Values that must never sign tokens outside development: the old committed
+# default and the placeholder in .env.example.
+_INSECURE_SECRETS = {"", "change_me_super_secret_value", "change-me"}
+_DEV_FALLBACK_SECRET = "dev-only-insecure-jwt-secret-do-not-use-in-production"
+_DEV_FALLBACK_QR_SECRET = "dev-only-insecure-qr-secret-do-not-use-in-production"
 
 
 class Settings(BaseSettings):
@@ -21,7 +27,12 @@ class Settings(BaseSettings):
     MONGO_URI: str = "mongodb://localhost:27017"
     MONGO_DB: str = "pitch"
 
-    JWT_SECRET: str = "change_me_super_secret_value"
+    # Signs access/refresh tokens. Required (>= 32 chars) outside development.
+    JWT_SECRET: str = ""
+    # Signs gate QR tokens — kept separate so a leaked QR key can't mint logins.
+    QR_SECRET: str = ""
+    # How long after the slot ends a QR token stays valid.
+    QR_TOKEN_GRACE_HOURS: int = 6
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_TTL_MINUTES: int = 60
     REFRESH_TOKEN_TTL_DAYS: int = 30
@@ -72,6 +83,28 @@ class Settings(BaseSettings):
     PUSH_ENABLED: bool = True
     EXPO_PUSH_URL: str = "https://exp.host/--/api/v2/push/send"
     PUSH_TIMEOUT_SECONDS: float = 8.0
+
+    @property
+    def is_development(self) -> bool:
+        return self.APP_ENV.strip().lower() in ("development", "dev", "local", "test")
+
+    @model_validator(mode="after")
+    def _check_secrets(self) -> "Settings":
+        for name, fallback in (("JWT_SECRET", _DEV_FALLBACK_SECRET), ("QR_SECRET", _DEV_FALLBACK_QR_SECRET)):
+            value = getattr(self, name)
+            if value in _INSECURE_SECRETS or len(value) < 32:
+                if not self.is_development:
+                    raise ValueError(
+                        f"{name} must be set to a random value of at least 32 characters when "
+                        f"APP_ENV={self.APP_ENV!r}. Generate one with: "
+                        "python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+                    )
+                if value in _INSECURE_SECRETS:
+                    # Stable fallback so dev sessions survive --reload; never used in production.
+                    object.__setattr__(self, name, fallback)
+        if not self.is_development and self.JWT_SECRET == self.QR_SECRET:
+            raise ValueError("QR_SECRET must differ from JWT_SECRET.")
+        return self
 
     @property
     def cors_origins_list(self) -> List[str]:
