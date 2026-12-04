@@ -7,7 +7,7 @@ from bson import ObjectId
 from bson.errors import InvalidId
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.database import get_db
 from app.core.exceptions import forbidden, unauthorized
@@ -27,7 +27,7 @@ def _safe_oid(value: str) -> ObjectId:
 
 async def get_current_user_optional(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ) -> Optional[dict]:
     if credentials is None or credentials.scheme.lower() != "bearer":
         return None
@@ -51,7 +51,7 @@ async def get_current_user_optional(
 
 async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ) -> dict:
     if credentials is None:
         raise unauthorized()
@@ -60,8 +60,8 @@ async def get_current_user(
     token = credentials.credentials
     try:
         payload = decode_token(token)
-    except jwt.PyJWTError as exc:
-        raise unauthorized(f"Invalid token: {exc.__class__.__name__}")
+    except jwt.PyJWTError:
+        raise unauthorized("Invalid or expired token.")
     if payload.get("type") != "access":
         raise unauthorized("Wrong token type.")
     user_id = payload.get("sub")

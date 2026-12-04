@@ -1,12 +1,30 @@
+# Base stack. Development: `docker compose up` (also loads
+# docker-compose.override.yml: live code reload). Production: see DEPLOY.md
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Required in .env (compose refuses to start without them):
+#   MONGO_ROOT_USERNAME / MONGO_ROOT_PASSWORD   - MongoDB admin, used only for setup
+#   MONGO_APP_USERNAME  / MONGO_APP_PASSWORD    - least-privilege user the API connects with
+# Use URL-safe passwords (e.g. python -c "import secrets; print(secrets.token_urlsafe(32))"),
+# since the app password is embedded in the connection string.
 services:
   mongo:
-    image: mongo:7
+    image: mongo:7.0.48@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1
     container_name: pitch-mongo
     restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?set MONGO_ROOT_USERNAME in .env}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?set MONGO_ROOT_PASSWORD in .env}
+      MONGO_DB: ${MONGO_DB:-pitch}
+      MONGO_APP_USERNAME: ${MONGO_APP_USERNAME:?set MONGO_APP_USERNAME in .env}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?set MONGO_APP_PASSWORD in .env}
+    # Only reachable from this machine (for mongosh/Compass); the API uses the
+    # compose network. Never publish 27017 on a public interface.
     ports:
-      - "27017:27017"
+      - "127.0.0.1:${MONGO_HOST_PORT:-27017}:27017"
     volumes:
       - mongo_data:/data/db
+      - ./docker/mongo-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ping:1}).ok"]
       interval: 10s
@@ -23,14 +41,15 @@ services:
     env_file:
       - .env
     environment:
-      - MONGO_URI=mongodb://mongo:27017
-      - MONGO_DB=pitch
+      - MONGO_URI=mongodb://${MONGO_APP_USERNAME}:${MONGO_APP_PASSWORD}@mongo:27017/${MONGO_DB:-pitch}?authSource=${MONGO_DB:-pitch}
+      - MONGO_DB=${MONGO_DB:-pitch}
       - UPLOAD_DIR=/data/uploads
+    # API_BIND=0.0.0.0 (default) lets phones on the LAN reach a dev server.
+    # In production behind the HTTPS proxy set API_BIND=127.0.0.1.
     ports:
-      - "8000:8000"
+      - "${API_BIND:-0.0.0.0}:${API_PORT:-8000}:8000"
     volumes:
       - uploads_data:/data/uploads
-      - ./app:/app/app
 
 volumes:
   mongo_data:

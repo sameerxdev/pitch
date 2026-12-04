@@ -8,6 +8,7 @@ import type {
   RefreshTokenRequest,
   RefreshTokenResponse,
   User,
+  ManagerAssignment,
 } from "./types";
 
 export async function requestOtp(
@@ -61,4 +62,21 @@ export async function updateMe(
 
 export async function deleteAccount(): Promise<void> {
   await apiClient.delete("/users/me");
+}
+
+// ─── Manager invites (an owner asked this user to manage a ground) ──────────
+
+export async function getMyManagerInvites(): Promise<ManagerAssignment[]> {
+  const { data } = await apiClient.get<{ data: ManagerAssignment[] }>("/users/me/manager-invites");
+  return data.data;
+}
+
+export async function respondToManagerInvite(
+  inviteId: string,
+  accept: boolean,
+): Promise<ManagerAssignment> {
+  const { data } = await apiClient.post<{ data: ManagerAssignment }>(
+    `/users/me/manager-invites/${inviteId}/${accept ? "accept" : "decline"}`,
+  );
+  return data.data;
 }

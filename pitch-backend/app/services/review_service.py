@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-from typing import Optional
-
 from bson import ObjectId
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.exceptions import business_rule, conflict, forbidden, not_found
 from app.core.security import utcnow
@@ -12,7 +10,7 @@ from app.services.serializers import review_to_out
 from app.utils.ids import to_oid
 
 
-async def _recalc_ground_rating(db: AsyncIOMotorDatabase, ground_id: ObjectId) -> None:
+async def _recalc_ground_rating(db: AsyncDatabase, ground_id: ObjectId) -> None:
     pipeline = [
         {"$match": {"ground_id": ground_id, "is_visible": True}},
         {
@@ -24,7 +22,7 @@ async def _recalc_ground_rating(db: AsyncIOMotorDatabase, ground_id: ObjectId) -
         },
     ]
     doc = None
-    async for d in db.reviews.aggregate(pipeline):
+    async for d in await db.reviews.aggregate(pipeline):
         doc = d
         break
     avg = round(float(doc["avg"]), 2) if doc else 0.0
@@ -34,8 +32,12 @@ async def _recalc_ground_rating(db: AsyncIOMotorDatabase, ground_id: ObjectId) -
     )
 
 
-async def submit_review(db: AsyncIOMotorDatabase, player: dict, body: dict) -> dict:
-    booking = await db.bookings.find_one({"_id": to_oid(body["booking_id"])})
+async def reviewable_booking(db: AsyncDatabase, player: dict, booking_id: str) -> dict:
+    """The player's completed, not-yet-reviewed booking, or the reason it can't be reviewed.
+
+    Called before any photo is saved, so rejected requests never write files.
+    """
+    booking = await db.bookings.find_one({"_id": to_oid(booking_id)})
     if not booking:
         raise not_found("Booking not found.")
     if booking["player_id"] != player["_id"]:
@@ -45,6 +47,11 @@ async def submit_review(db: AsyncIOMotorDatabase, player: dict, body: dict) -> d
     existing = await db.reviews.find_one({"booking_id": booking["_id"]})
     if existing:
         raise conflict("REVIEW_EXISTS", "Review already submitted for this booking.")
+    return booking
+
+
+async def submit_review(db: AsyncDatabase, player: dict, body: dict) -> dict:
+    booking = await reviewable_booking(db, player, body["booking_id"])
 
     now = utcnow()
     doc = {
@@ -72,7 +79,7 @@ async def submit_review(db: AsyncIOMotorDatabase, player: dict, body: dict) -> d
     return review_to_out(doc)
 
 
-async def reply_to_review(db: AsyncIOMotorDatabase, user: dict, review_id: str, reply_text: str) -> dict:
+async def reply_to_review(db: AsyncDatabase, user: dict, review_id: str, reply_text: str) -> dict:
     review = await db.reviews.find_one({"_id": to_oid(review_id)})
     if not review:
         raise not_found("Review not found.")
@@ -103,7 +110,7 @@ async def reply_to_review(db: AsyncIOMotorDatabase, user: dict, review_id: str, 
 
 
 async def list_reviews_for_ground(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     ground_id: str,
     *,
     sort: str = "newest",

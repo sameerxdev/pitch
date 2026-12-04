@@ -4,12 +4,13 @@ import json
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import require_owner
 from app.core.envelope import success
+from app.core.ratelimit import limit_by_user
 from app.core.exceptions import validation_error
 from app.schemas.ground import (
     ALLOWED_FACILITIES,
@@ -19,7 +20,7 @@ from app.schemas.ground import (
 from app.schemas.owner import AssignManagerBody
 from app.schemas.slot import ApplySlotsBody, UpdateSlotBody
 from app.services import ground_service, owner_service, review_service, slot_service
-from app.utils.files import save_images
+from app.utils.files import delete_uploaded, save_images
 
 router = APIRouter(prefix="/owner", tags=["owner"])
 
@@ -29,7 +30,7 @@ router = APIRouter(prefix="/owner", tags=["owner"])
 @router.get("/grounds")
 async def list_my_grounds(
     owner=Depends(require_owner),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     return success(await ground_service.list_owner_grounds(db, owner["_id"]))
 
@@ -46,7 +47,10 @@ def _parse_facilities(raw: Optional[str]) -> List[str]:
     return [v.strip() for v in raw.split(",") if v.strip()]
 
 
-@router.post("/grounds")
+@router.post(
+    "/grounds",
+    dependencies=[Depends(limit_by_user("uploads", "UPLOADS_PER_USER_PER_HOUR", 3600))],
+)
 async def create_ground(
     name: str = Form(...),
     city: str = Form(...),
@@ -60,7 +64,7 @@ async def create_ground(
     facilities: Optional[str] = Form(default=None),
     photos: Optional[List[UploadFile]] = File(default=None),
     owner=Depends(require_owner),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     facility_list = _parse_facilities(facilities)
     unknown = set(facility_list) - ALLOWED_FACILITIES
@@ -82,7 +86,11 @@ async def create_ground(
     urls: List[str] = []
     if photos:
         urls = await save_images(photos, max_count=settings.MAX_GROUND_PHOTOS, subdir="grounds")
-    return success(await ground_service.create_ground(db, owner["_id"], body, urls))
+    try:
+        return success(await ground_service.create_ground(db, owner["_id"], body, urls))
+    except Exception:
+        delete_uploaded(urls)
+        raise
 
 
 @router.patch("/grounds/{ground_id}")
@@ -90,7 +98,7 @@ async def update_ground(
     ground_id: str,
     body: UpdateGroundBody,
     owner=Depends(require_owner),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     return success(
         await ground_service.update_ground(
@@ -103,7 +111,7 @@ async def update_ground(
 async def ground_detail(
     ground_id: str,
     owner=Depends(require_owner),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     """Owner-scoped detail — unlike the public route this also serves grounds
     that are still pending verification, inactive, or suspended."""
@@ -120,7 +128,7 @@ async def list_slots(
     from_: Optional[str] = Query(default=None, alias="from"),
     to: Optional[str] = None,
     owner=Depends(require_owner),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     await ground_service.assert_owner(db, ground_id, owner["_id"])
     return success(
@@ -134,7 +142,7 @@ async def update_slot(
     slot_id: str,
     body: UpdateSlotBody,
     owner=Depends(require_owner),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     await ground_service.assert_owner(db, ground_id, owner["_id"])
     return success(await slot_service.update_slot(db, ground_id, slot_id, body))
@@ -145,7 +153,7 @@ async def apply_slots(
     ground_id: str,
     body: ApplySlotsBody,
     owner=Depends(require_owner),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     await ground_service.assert_owner(db, ground_id, owner["_id"])
     return success(await slot_service.apply_slots(db, ground_id, body))
@@ -157,7 +165,7 @@ async def apply_slots(
 async def list_managers(
     ground_id: str,
     owner=Depends(require_owner),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     await ground_service.assert_owner(db, ground_id, owner["_id"])
     return success(await owner_service.list_assignments(db, ground_id))
@@ -168,7 +176,7 @@ async def assign_manager(
     ground_id: str,
     body: AssignManagerBody,
     owner=Depends(require_owner),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     await ground_service.assert_owner(db, ground_id, owner["_id"])
     return success(await owner_service.assign_manager(db, ground_id, body.phone))
@@ -179,7 +187,7 @@ async def remove_manager(
     ground_id: str,
     manager_id: str,
     owner=Depends(require_owner),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     await ground_service.assert_owner(db, ground_id, owner["_id"])
     await owner_service.remove_manager(db, ground_id, manager_id)
@@ -194,7 +202,7 @@ async def analytics(
     anchor: Optional[str] = None,
     ground_id: Optional[str] = None,
     owner=Depends(require_owner),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     return success(
         await owner_service.get_analytics(db, owner["_id"], period=period, anchor=anchor, ground_id=ground_id)
@@ -210,7 +218,7 @@ async def list_reviews(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     owner=Depends(require_owner),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     await ground_service.assert_owner(db, ground_id, owner["_id"])
     return success(
