@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     # mobile pay-screen poll succeed without a real JazzCash/Easypaisa gateway.
     # DISABLE IN PRODUCTION (set PAYMENT_AUTO_COMPLETE=false in .env).
     PAYMENT_AUTO_COMPLETE: bool = True
+    # Interim guard for /payments/webhooks/*: callers must send this value in
+    # the X-Webhook-Secret header. Empty = webhooks are refused outright.
+    # Replace with each gateway's own signature check when wiring them (sc-50).
+    PAYMENT_WEBHOOK_SECRET: str = ""
 
     HOLD_DURATION_SECONDS: int = 600
     PLAYER_MAX_BOOKING_DAYS_AHEAD: int = 14

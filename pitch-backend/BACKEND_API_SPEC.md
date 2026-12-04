@@ -415,7 +415,7 @@ Use `date` **or** `from`+`to`.
 |------|------|
 | `SLOT_NOT_AVAILABLE` | Booked/blocked/hold |
 | `HOLD_EXPIRED` | Race on hold |
-| `BOOKING_WINDOW_EXCEEDED` | Date > 14 days ahead |
+| `BOOKING_WINDOW_EXCEEDED` | Date > 14 days ahead, or the slot has already started (Pakistan time) |
 
 ---
 
@@ -459,7 +459,9 @@ Use `date` **or** `from`+`to`.
 
 **Rules:**
 
-- Allowed before slot start (policy: until `arrived` or until slot start − X hours).
+- Only `on_hold` and `confirmed` bookings, and only before the slot starts (slot times are
+  Pakistan time, UTC+5). Anything else → `422 CANCEL_NOT_ALLOWED`. A stricter
+  "slot start − X hours" cutoff is pending the cancellation-policy decision.
 - Release slot to `available`.
 - Refund advance per payment policy.
 
@@ -531,6 +533,14 @@ Poll every **3s** (`PAYMENT_POLL_INTERVAL_MS`), timeout **300s** (`PAYMENT_POLL_
 `POST /payments/webhooks/easypaisa`
 
 Verify signature, idempotent update of Payment + Booking + Slot.
+
+Until the gateways are wired, requests must send `X-Webhook-Secret: <PAYMENT_WEBHOOK_SECRET>`
+(`401 UNAUTHORIZED` if wrong or missing; `403 WEBHOOKS_DISABLED` if the server has no secret
+set). A payment that completes after its booking left `on_hold` is recorded with
+`requires_refund: true` and the booking is not confirmed. A late `failed` never overwrites a
+`completed` payment, and a `refunded` payment can't be completed again
+(`422 INVALID_PAYMENT_STATE`). Calling `POST /payments/initiate` again for the same booking
+reuses its pending payment.
 
 ---
 
@@ -1339,8 +1349,8 @@ fallback left in the client.
 Still outstanding, and deliberately so:
 
 1. **Payment gateway.** `POST /payments/initiate` returns a stub `payment_url`, and the
-   JazzCash/Easypaisa webhooks accept the documented body without verifying the
-   gateway signature. `PAYMENT_AUTO_COMPLETE=true` settles payments immediately so
+   JazzCash/Easypaisa webhooks are guarded only by a shared `X-Webhook-Secret` header,
+   not the gateways' own signatures. `PAYMENT_AUTO_COMPLETE=true` settles payments immediately so
    the client's polling flow works end to end in development — **disable it in
    production** and wire the real gateway plus signature checks.
 2. **Booking reminders.** The push infrastructure is in place but there's no
