@@ -4,9 +4,9 @@ from datetime import datetime
 from typing import List, Optional
 
 from bson import ObjectId
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
-from app.core.exceptions import conflict, not_found
+from app.core.exceptions import business_rule, conflict, not_found
 from app.core.security import utcnow
 from app.services import notification_service
 from app.services.analytics_period import PKT_OFFSET, resolve_period
@@ -21,7 +21,7 @@ def _trend(current: float, previous: float) -> float:
 
 
 async def _aggregate_metrics(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     ground_ids: List[ObjectId],
     start: datetime,
     end: datetime,
@@ -46,7 +46,7 @@ async def _aggregate_metrics(
             }
         },
     ]
-    async for d in db.bookings.aggregate(pipeline):
+    async for d in await db.bookings.aggregate(pipeline):
         return {
             "bookings_count": int(d.get("bookings_count", 0)),
             "estimated_revenue": float(d.get("estimated_revenue", 0)),
@@ -56,7 +56,7 @@ async def _aggregate_metrics(
 
 
 async def get_analytics(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     owner_id: ObjectId,
     *,
     period: str,
@@ -110,7 +110,7 @@ async def get_analytics(
                 }
             },
         ]
-        async for d in db.bookings.aggregate(pipeline):
+        async for d in await db.bookings.aggregate(pipeline):
             daily[d["_id"]] = int(d.get("count", 0))
     daily_volume = [{"date": d, "count": c} for d, c in daily.items()]
 
@@ -136,7 +136,7 @@ async def get_analytics(
     return {"period": period_metrics, "daily_volume": daily_volume, "per_ground": per_ground}
 
 
-async def list_assignments(db: AsyncIOMotorDatabase, ground_id: str) -> List[dict]:
+async def list_assignments(db: AsyncDatabase, ground_id: str) -> List[dict]:
     gid = to_oid(ground_id)
     ground = await db.grounds.find_one({"_id": gid})
     if not ground:
@@ -149,48 +149,121 @@ async def list_assignments(db: AsyncIOMotorDatabase, ground_id: str) -> List[dic
     return out
 
 
-async def assign_manager(db: AsyncIOMotorDatabase, ground_id: str, phone: str) -> dict:
+# Manager assignments are invites the invited person must accept (sc-82):
+#   status "pending"  -> is_active False; nothing changes for the invitee yet
+#   status "active"   -> is_active True; the user has the manager role
+#   status "declined" / "removed" -> is_active False
+# Assignments created before invites existed are given a status at startup
+# (database.backfill_assignment_status).
+_OPEN_INVITE = {"$or": [{"is_active": True}, {"status": "pending"}]}
+
+
+async def assign_manager(db: AsyncDatabase, ground_id: str, phone: str) -> dict:
     gid = to_oid(ground_id)
     ground = await db.grounds.find_one({"_id": gid})
     if not ground:
         raise not_found("Ground not found.")
+    if ground.get("status") != "active" or not ground.get("verified_at"):
+        raise business_rule(
+            "GROUND_NOT_VERIFIED", "Managers can be invited once the ground has been approved."
+        )
 
-    manager_user = await db.users.find_one({"phone": phone})
+    manager_user = await db.users.find_one({"phone": phone, "deleted_at": None})
     manager_id: Optional[ObjectId] = manager_user["_id"] if manager_user else None
+    if manager_user and manager_user.get("role") in ("ground_owner", "admin"):
+        raise business_rule("CANNOT_INVITE_ROLE", "This number belongs to an owner or admin account.")
 
-    # Prevent duplicate active assignments by manager_id or by manager_phone (pre-signup).
-    existing_filter: list[dict] = []
+    # One open (pending or active) assignment per person per ground.
+    existing_filter: list[dict] = [{"manager_phone": phone}]
     if manager_id:
         existing_filter.append({"manager_id": manager_id})
-    existing_filter.append({"manager_phone": phone})
     existing = await db.manager_assignments.find_one(
-        {"ground_id": gid, "$or": existing_filter, "is_active": True}
+        {"ground_id": gid, "$and": [{"$or": existing_filter}, _OPEN_INVITE]}
     )
     if existing:
-        raise conflict("MANAGER_ALREADY_ASSIGNED", "Manager already assigned to this ground.")
+        raise conflict("MANAGER_ALREADY_ASSIGNED", "This person is already invited to or managing this ground.")
 
     now = utcnow()
     doc = {
         "ground_id": gid,
         "manager_id": manager_id,
         "manager_phone": phone,
-        "is_active": True,
+        "status": "pending",
+        "is_active": False,
         "assigned_at": now,
         "created_at": now,
     }
     result = await db.manager_assignments.insert_one(doc)
     doc["_id"] = result.inserted_id
-    if manager_user and manager_user.get("role") == "player":
-        await db.users.update_one({"_id": manager_user["_id"]}, {"$set": {"role": "manager"}})
-        manager_user["role"] = "manager"
     if manager_id:
         notification_service.notify_in_background(
-            notification_service.notify_manager_assigned(db, manager_id, ground.get("name", "a ground"))
+            notification_service.notify_manager_invited(db, manager_id, ground.get("name", "a ground"))
         )
     return assignment_to_out(doc, ground, manager_user)
 
 
-async def remove_manager(db: AsyncIOMotorDatabase, ground_id: str, manager_id: str) -> None:
+def _invites_for(user: dict) -> dict:
+    """Pending invites addressed to this user, by account or by phone."""
+    return {"status": "pending", "$or": [{"manager_id": user["_id"]}, {"manager_phone": user["phone"]}]}
+
+
+async def list_my_invites(db: AsyncDatabase, user: dict) -> List[dict]:
+    out = []
+    async for a in db.manager_assignments.find(_invites_for(user)).sort("created_at", -1):
+        ground = await db.grounds.find_one({"_id": a["ground_id"]})
+        if ground:
+            out.append(assignment_to_out(a, ground, user))
+    return out
+
+
+async def respond_to_invite(db: AsyncDatabase, user: dict, invite_id: str, accept: bool) -> dict:
+    invite = await db.manager_assignments.find_one({"_id": to_oid(invite_id), **_invites_for(user)})
+    if not invite:
+        raise not_found("Invite not found or no longer pending.")
+    ground = await db.grounds.find_one({"_id": invite["ground_id"]})
+    now = utcnow()
+
+    if not accept:
+        result = await db.manager_assignments.update_one(
+            {"_id": invite["_id"], "status": "pending"},
+            {"$set": {"status": "declined", "is_active": False, "manager_id": user["_id"], "responded_at": now}},
+        )
+        if result.matched_count == 0:
+            raise conflict("INVITE_CHANGED", "This invite just changed. Refresh and try again.")
+        invite = await db.manager_assignments.find_one({"_id": invite["_id"]})
+        return assignment_to_out(invite, ground, user)
+
+    if user.get("role") not in ("player", "manager"):
+        raise business_rule("CANNOT_INVITE_ROLE", "Owner and admin accounts can't become managers.")
+    if not ground or ground.get("status") != "active":
+        raise business_rule("GROUND_INACTIVE", "This ground isn't active any more.")
+    if user.get("role") == "player":
+        # Becoming a manager ends player access on this number, so don't strand
+        # bookings the player still has to play or pay for.
+        upcoming = await db.bookings.count_documents(
+            {"player_id": user["_id"], "status": {"$in": ["on_hold", "confirmed", "arrived"]}}
+        )
+        if upcoming:
+            raise business_rule(
+                "HAS_ACTIVE_BOOKINGS",
+                "Finish or cancel your upcoming bookings before becoming a manager.",
+                {"active_bookings": upcoming},
+            )
+
+    result = await db.manager_assignments.update_one(
+        {"_id": invite["_id"], "status": "pending"},
+        {"$set": {"status": "active", "is_active": True, "manager_id": user["_id"], "responded_at": now}},
+    )
+    if result.matched_count == 0:
+        raise conflict("INVITE_CHANGED", "This invite just changed. Refresh and try again.")
+    if user.get("role") == "player":
+        await db.users.update_one({"_id": user["_id"], "role": "player"}, {"$set": {"role": "manager", "updated_at": now}})
+    invite = await db.manager_assignments.find_one({"_id": invite["_id"]})
+    user = await db.users.find_one({"_id": user["_id"]})
+    return assignment_to_out(invite, ground, user)
+
+
+async def remove_manager(db: AsyncDatabase, ground_id: str, manager_id: str) -> None:
     """Deactivate an assignment.
 
     `manager_id` accepts either a user id or the assignment's own id — invites
@@ -198,16 +271,11 @@ async def remove_manager(db: AsyncIOMotorDatabase, ground_id: str, manager_id: s
     """
     gid = to_oid(ground_id)
     oid = to_oid(manager_id)
-    result = await db.manager_assignments.update_many(
-        {"ground_id": gid, "manager_id": oid, "is_active": True},
-        {"$set": {"is_active": False, "removed_at": utcnow()}},
-    )
+    removed = {"$set": {"is_active": False, "status": "removed", "removed_at": utcnow()}}
+    result = await db.manager_assignments.update_many({"ground_id": gid, "manager_id": oid, **_OPEN_INVITE}, removed)
     if result.modified_count == 0:
         # Fall back to treating the id as the assignment's own _id.
-        result = await db.manager_assignments.update_one(
-            {"_id": oid, "ground_id": gid, "is_active": True},
-            {"$set": {"is_active": False, "removed_at": utcnow()}},
-        )
+        result = await db.manager_assignments.update_one({"_id": oid, "ground_id": gid, **_OPEN_INVITE}, removed)
         if result.modified_count == 0:
             raise not_found("Manager assignment not found.")
         assignment = await db.manager_assignments.find_one({"_id": oid})

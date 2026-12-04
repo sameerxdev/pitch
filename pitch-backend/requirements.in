@@ -1,0 +1,11 @@
+# Direct dependencies. Edit this file, then regenerate the pinned lock:
+#   pip install pip-tools && pip-compile --generate-hashes --strip-extras -o requirements.txt requirements.in
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+pymongo==4.20.2
+pydantic==2.14.4
+pydantic-settings==2.16.4
+PyJWT==2.15.1
+python-multipart==0.0.34
+python-dotenv==1.2.4
+httpx==0.29.0

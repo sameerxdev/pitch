@@ -2,6 +2,9 @@ import { create } from "zustand";
 import * as SecureStore from "expo-secure-store";
 import type { User } from "@/api/types";
 import { Config } from "@/constants/config";
+import { queryClient } from "@/api/queryClient";
+import { clearCachedQRs } from "@/utils/storage";
+import { useManagerStore } from "@/stores/managerStore";
 
 interface AuthState {
   user: User | null;
@@ -23,10 +26,21 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ user });
   },
 
+  /**
+   * Ends the session on this device: tokens, cached user, QR passes, every
+   * cached query and the manager's ground selection. Used by both manual
+   * logout and forced logout (failed refresh), so the next person to sign in
+   * on this phone never sees the previous user's data.
+   */
   logout: async () => {
-    await SecureStore.deleteItemAsync("access_token");
-    await SecureStore.deleteItemAsync("refresh_token");
-    await SecureStore.deleteItemAsync("user");
+    await Promise.all([
+      SecureStore.deleteItemAsync("access_token").catch(() => null),
+      SecureStore.deleteItemAsync("refresh_token").catch(() => null),
+      SecureStore.deleteItemAsync("user").catch(() => null),
+      clearCachedQRs().catch(() => null),
+    ]);
+    queryClient.clear();
+    useManagerStore.getState().clearActiveGround();
     set({ user: null });
   },
 

@@ -42,8 +42,11 @@ export default function EditGroundScreen() {
 
   const saving = updateGroundMutation.isPending;
   const assigningManager = assignManagerMutation.isPending;
-  // The API returns removed assignments too, so they stay auditable server-side.
-  const activeManagers = (managers ?? []).filter((m) => m.is_active);
+  // The API returns declined/removed assignments too, so they stay auditable
+  // server-side. Show managers and invites still waiting for an answer.
+  const activeManagers = (managers ?? []).filter(
+    (m) => m.status === "active" || m.status === "pending",
+  );
   const canToggleActive =
     ground?.status === "active" || ground?.status === "inactive";
 
@@ -85,8 +88,8 @@ export default function EditGroundScreen() {
       await assignManagerMutation.mutateAsync({ phone });
       setManagerPhone("");
       Alert.alert(
-        "Manager assigned",
-        "They can manage bookings for this ground once they sign in with this number.",
+        "Invite sent",
+        "They'll see the invite in the PITCH app and become this ground's manager once they accept.",
       );
     } catch (err) {
       Alert.alert("Error", getApiErrorMessage(err));
@@ -95,10 +98,14 @@ export default function EditGroundScreen() {
 
   function handleRemoveManager(assignment: ManagerAssignment) {
     const label = assignment.manager_name ?? maskPhone(assignment.manager_phone);
-    Alert.alert("Remove manager", `Remove ${label} from this ground?`, [
+    const pending = assignment.status === "pending";
+    Alert.alert(
+      pending ? "Withdraw invite" : "Remove manager",
+      pending ? `Withdraw the invite to ${label}?` : `Remove ${label} from this ground?`,
+      [
       { text: "Cancel", style: "cancel" },
       {
-        text: "Remove",
+        text: pending ? "Withdraw" : "Remove",
         style: "destructive",
         onPress: async () => {
           try {
@@ -112,7 +119,8 @@ export default function EditGroundScreen() {
           }
         },
       },
-    ]);
+      ],
+    );
   }
 
   async function handleToggleActive() {
@@ -229,8 +237,8 @@ export default function EditGroundScreen() {
             Managers
           </Text>
           <Text style={{ color: colors.textSecondary, fontSize: 13, marginBottom: 16, lineHeight: 18 }}>
-            Assign a manager by mobile number. They run check-ins and daily operations
-            for this ground in the manager app.
+            Invite a manager by mobile number. Once they accept in the app, they run
+            check-ins and daily operations for this ground.
           </Text>
 
           {activeManagers.length === 0 ? (
@@ -251,11 +259,15 @@ export default function EditGroundScreen() {
               >
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontWeight: "600", color: colors.text }}>
-                    {m.manager_name ?? "Invite sent"}
+                    {m.manager_name ?? maskPhone(m.manager_phone)}
                   </Text>
                   <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
                     {maskPhone(m.manager_phone)}
-                    {m.is_pending_signup ? " · awaiting first sign-in" : ""}
+                    {m.status === "pending"
+                      ? m.is_pending_signup
+                        ? " · invite sent, not signed up yet"
+                        : " · invite sent, waiting for them to accept"
+                      : ""}
                   </Text>
                 </View>
                 <TouchableOpacity

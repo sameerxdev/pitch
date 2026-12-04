@@ -12,8 +12,11 @@ class AppError(HTTPException):
         code: str,
         message: str,
         details: Optional[dict[str, Any]] = None,
+        headers: Optional[dict[str, str]] = None,
     ) -> None:
-        super().__init__(status_code=status_code, detail={"code": code, "message": message, "details": details})
+        super().__init__(
+            status_code=status_code, detail={"code": code, "message": message, "details": details}, headers=headers
+        )
         self.code = code
         self.message = message
         self.details = details
@@ -47,3 +50,9 @@ def service_unavailable(code: str, message: str) -> AppError:
 
 def business_rule(code: str, message: str, details: Optional[dict[str, Any]] = None) -> AppError:
     return AppError(422, code, message, details)
+
+
+def too_many_requests(message: str, retry_after: int, code: str = "RATE_LIMITED") -> AppError:
+    return AppError(
+        429, code, message, {"retry_after_seconds": retry_after}, headers={"Retry-After": str(retry_after)}
+    )

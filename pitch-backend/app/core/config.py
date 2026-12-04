@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     # Comma-separated list in env (e.g. "*" or "https://a.com,https://b.com").
     # Kept as raw string to avoid pydantic-settings trying to JSON-decode list fields.
     CORS_ORIGINS: str = "*"
+    # Comma-separated Host names the API answers to, e.g. "api.pitch.pk".
+    # "*" (default) disables the check; set it in production.
+    ALLOWED_HOSTS: str = "*"
 
     MONGO_URI: str = "mongodb://localhost:27017"
     MONGO_DB: str = "pitch"
@@ -68,9 +71,25 @@ class Settings(BaseSettings):
     # Replace with each gateway's own signature check when wiring them (sc-50).
     PAYMENT_WEBHOOK_SECRET: str = ""
 
+    # Abuse controls (sc-83). Counters live in Mongo (`rate_limits`).
+    RATE_LIMIT_ENABLED: bool = True
+    # Comma-separated IPs of reverse proxies whose X-Forwarded-For is trusted
+    # (e.g. "127.0.0.1" or the Docker gateway when Caddy runs on the host).
+    TRUSTED_PROXIES: str = ""
+    OTP_REQUESTS_PER_IP: int = 5          # per 10 minutes
+    OTP_REQUESTS_PER_IP_PER_DAY: int = 20
+    OTP_VERIFY_PER_IP: int = 20           # per 10 minutes
+    # Stay under the SMS SIM's daily send limit (carriers block around 750/day).
+    OTP_DAILY_SMS_CAP: int = 600
+    MAX_ACTIVE_HOLDS_PER_PLAYER: int = 2
+    BOOKINGS_PER_USER_PER_HOUR: int = 20
+    UPLOADS_PER_USER_PER_HOUR: int = 20
+
     HOLD_DURATION_SECONDS: int = 600
     PLAYER_MAX_BOOKING_DAYS_AHEAD: int = 14
     QR_SCAN_WINDOW_MINUTES: int = 30
+    # Push "your game starts soon" this many minutes before the slot; 0 = off.
+    REMINDER_LEAD_MINUTES: int = 60
     MAX_GROUND_PHOTOS: int = 8
     MAX_REVIEW_PHOTOS: int = 3
     # Per-photo cap, and the cap on any request body (8 ground photos + form fields).
@@ -86,6 +105,9 @@ class Settings(BaseSettings):
     PUSH_ENABLED: bool = True
     EXPO_PUSH_URL: str = "https://exp.host/--/api/v2/push/send"
     PUSH_TIMEOUT_SECONDS: float = 8.0
+    # Expo access token for "enhanced push security" (expo.dev -> project ->
+    # Credentials -> Access token). When set, Expo refuses pushes without it.
+    EXPO_ACCESS_TOKEN: str = ""
 
     @property
     def is_development(self) -> bool:
@@ -107,7 +129,32 @@ class Settings(BaseSettings):
                     object.__setattr__(self, name, fallback)
         if not self.is_development and self.JWT_SECRET == self.QR_SECRET:
             raise ValueError("QR_SECRET must differ from JWT_SECRET.")
+        if not self.is_development:
+            unsafe = []
+            if self.AUTH_BYPASS_OTP:
+                unsafe.append("AUTH_BYPASS_OTP=true (anyone can log in as anyone)")
+            if self.OTP_DEBUG:
+                unsafe.append("OTP_DEBUG=true (codes returned in API responses)")
+            if self.SMS_PROVIDER.strip().lower() == "console":
+                unsafe.append("SMS_PROVIDER=console (codes written to logs, no SMS sent)")
+            if unsafe:
+                raise ValueError(
+                    f"Refusing to start with APP_ENV={self.APP_ENV!r} and development-only settings: "
+                    + "; ".join(unsafe)
+                )
         return self
+
+    @property
+    def allowed_hosts_list(self) -> List[str]:
+        hosts = [h.strip() for h in (self.ALLOWED_HOSTS or "").split(",") if h.strip()]
+        if not hosts or "*" in hosts:
+            return ["*"]
+        # The container's own healthcheck calls http://127.0.0.1:8000/health.
+        return hosts + ["localhost", "127.0.0.1"]
+
+    @property
+    def trusted_proxies_list(self) -> List[str]:
+        return [p.strip() for p in (self.TRUSTED_PROXIES or "").split(",") if p.strip()]
 
     @property
     def cors_origins_list(self) -> List[str]:

@@ -4,7 +4,7 @@ import re
 from typing import List, Optional
 
 from bson import ObjectId
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.database import to_geojson
 from app.core.exceptions import business_rule, forbidden, not_found
@@ -13,7 +13,7 @@ from app.services.serializers import ground_to_out, review_to_out
 from app.utils.ids import to_oid
 
 
-async def get_ground(db: AsyncIOMotorDatabase, ground_id: str, *, players_only_active: bool = False) -> dict:
+async def get_ground(db: AsyncDatabase, ground_id: str, *, players_only_active: bool = False) -> dict:
     gid = to_oid(ground_id)
     filt: dict = {"_id": gid}
     if players_only_active:
@@ -24,14 +24,14 @@ async def get_ground(db: AsyncIOMotorDatabase, ground_id: str, *, players_only_a
     return ground
 
 
-async def assert_owner(db: AsyncIOMotorDatabase, ground_id: str, owner_id: ObjectId) -> dict:
+async def assert_owner(db: AsyncDatabase, ground_id: str, owner_id: ObjectId) -> dict:
     ground = await get_ground(db, ground_id)
     if ground.get("owner_id") != owner_id:
         raise forbidden("You do not own this ground.")
     return ground
 
 
-async def assert_manager_for_ground(db: AsyncIOMotorDatabase, ground_id: str, manager_id: ObjectId) -> dict:
+async def assert_manager_for_ground(db: AsyncDatabase, ground_id: str, manager_id: ObjectId) -> dict:
     gid = to_oid(ground_id)
     assignment = await db.manager_assignments.find_one(
         {"ground_id": gid, "manager_id": manager_id, "is_active": True}
@@ -45,7 +45,7 @@ async def assert_manager_for_ground(db: AsyncIOMotorDatabase, ground_id: str, ma
 
 
 async def list_grounds_public(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     *,
     search: Optional[str],
     city: Optional[str],
@@ -86,7 +86,7 @@ async def list_grounds_public(
             {"$limit": limit},
         ]
         items = []
-        async for g in db.grounds.aggregate(pipeline):
+        async for g in await db.grounds.aggregate(pipeline):
             out = ground_to_out(g)
             out["distance_km"] = round(g.get("distance_m", 0) / 1000, 2)
             items.append(out)
@@ -97,7 +97,7 @@ async def list_grounds_public(
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
-async def get_ground_detail(db: AsyncIOMotorDatabase, ground_id: str, *, public: bool = True) -> dict:
+async def get_ground_detail(db: AsyncDatabase, ground_id: str, *, public: bool = True) -> dict:
     ground = await get_ground(db, ground_id, players_only_active=public)
     review_cursor = (
         db.reviews.find({"ground_id": ground["_id"], "is_visible": True})
@@ -110,12 +110,12 @@ async def get_ground_detail(db: AsyncIOMotorDatabase, ground_id: str, *, public:
     return out
 
 
-async def list_owner_grounds(db: AsyncIOMotorDatabase, owner_id: ObjectId) -> List[dict]:
+async def list_owner_grounds(db: AsyncDatabase, owner_id: ObjectId) -> List[dict]:
     cursor = db.grounds.find({"owner_id": owner_id}).sort("created_at", -1)
     return [ground_to_out(g) async for g in cursor]
 
 
-async def create_ground(db: AsyncIOMotorDatabase, owner_id: ObjectId, body: dict, photos: List[str]) -> dict:
+async def create_ground(db: AsyncDatabase, owner_id: ObjectId, body: dict, photos: List[str]) -> dict:
     now = utcnow()
     doc = {
         "owner_id": owner_id,
@@ -174,7 +174,7 @@ def _owner_status_change(ground: dict, activate: bool) -> dict:
 
 
 async def update_ground(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     owner_id: ObjectId,
     ground_id: str,
     update_fields: dict,

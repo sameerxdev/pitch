@@ -458,7 +458,8 @@ def build_assignments(grounds: dict[str, dict], users: dict[str, dict], managers
                 # A phone with no account yet is an invite waiting on signup.
                 "manager_id": user["_id"] if user else None,
                 "manager_phone": user["phone"] if user else ref,
-                "is_active": True,
+                "status": "active" if user else "pending",
+                "is_active": bool(user),
                 "assigned_at": assigned,
                 "created_at": assigned,
             })
@@ -472,6 +473,7 @@ def build_assignments(grounds: dict[str, dict], users: dict[str, dict], managers
         "ground_id": gulshan["_id"],
         "manager_id": rizwan["_id"],
         "manager_phone": rizwan["phone"],
+        "status": "removed",
         "is_active": False,
         "assigned_at": assigned,
         "created_at": assigned,
@@ -1036,7 +1038,7 @@ async def recalc_ratings(db) -> None:
     # Same aggregation as review_service._recalc_ground_rating.
     async for ground in db.grounds.find({}, {"_id": 1}):
         doc = None
-        async for d in db.reviews.aggregate([
+        async for d in await db.reviews.aggregate([
             {"$match": {"ground_id": ground["_id"], "is_visible": True}},
             {"$group": {"_id": "$ground_id", "avg": {"$avg": "$overall_rating"}, "count": {"$sum": 1}}},
         ]):

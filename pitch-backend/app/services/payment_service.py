@@ -4,14 +4,13 @@ import logging
 from datetime import timezone
 from typing import Optional
 
-from bson import ObjectId
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.config import settings
-from app.core.exceptions import business_rule, forbidden, not_found
+from app.core.exceptions import AppError, business_rule, forbidden, not_found
 from app.core.security import utcnow
 from app.services import notification_service
-from app.services.booking_service import issue_qr_token
+from app.services.booking_service import get_booking, issue_qr_token
 from app.services.serializers import payment_to_out
 from app.utils.ids import to_oid
 
@@ -19,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 async def initiate_payment(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     player: dict,
     booking_id: str,
     method: str,
@@ -78,17 +77,27 @@ async def initiate_payment(
     return {"payment_url": payment_url, "payment_id": payment_id}
 
 
-async def get_payment(db: AsyncIOMotorDatabase, payment_id: str, *, user: dict) -> dict:
+async def get_payment(db: AsyncDatabase, payment_id: str, *, user: dict) -> dict:
     payment = await db.payments.find_one({"_id": to_oid(payment_id)})
     if not payment:
         raise not_found("Payment not found.")
-    if user.get("role") == "player" and payment["player_id"] != user["_id"]:
-        raise forbidden("Not your payment.")
+    if user.get("role") == "player":
+        if payment["player_id"] != user["_id"]:
+            raise forbidden("Not your payment.")
+    else:
+        # Staff see a payment only if they may see its booking (assigned
+        # manager, owning owner, admin); get_booking raises otherwise.
+        try:
+            await get_booking(db, str(payment["booking_id"]), user=user)
+        except AppError as exc:
+            if exc.status_code == 404:
+                raise forbidden("You can't view this payment.")
+            raise
     return payment_to_out(payment)
 
 
 async def mark_payment_completed(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     payment_id: str,
     gateway_txn_id: Optional[str],
 ) -> dict:
@@ -135,7 +144,7 @@ async def mark_payment_completed(
     return payment_to_out(payment)
 
 
-async def _confirm_booking(db: AsyncIOMotorDatabase, booking: dict, now) -> bool:
+async def _confirm_booking(db: AsyncDatabase, booking: dict, now) -> bool:
     """Atomically turn this booking's hold into a confirmed booking.
 
     The slot is claimed first, and only if it is still on hold *for this
@@ -176,7 +185,7 @@ async def _confirm_booking(db: AsyncIOMotorDatabase, booking: dict, now) -> bool
     return True
 
 
-async def mark_payment_failed(db: AsyncIOMotorDatabase, payment_id: str) -> dict:
+async def mark_payment_failed(db: AsyncDatabase, payment_id: str) -> dict:
     payment = await db.payments.find_one({"_id": to_oid(payment_id)})
     if not payment:
         raise not_found("Payment not found.")

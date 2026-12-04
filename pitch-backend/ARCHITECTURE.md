@@ -25,7 +25,7 @@ Non-goals:
 |---|---|---|
 | Language | Python 3.12 | Strong async support, fast iteration. |
 | Web framework | FastAPI | OpenAPI out of the box, Pydantic-native validation, async-first. |
-| Database | MongoDB 7 (via Motor) | Document model matches denormalized booking/slot shape; easy schema evolution. |
+| Database | MongoDB 7 (via the PyMongo async API) | Document model matches denormalized booking/slot shape; easy schema evolution. |
 | Auth | JWT (PyJWT) | Stateless access tokens, refresh-token rotation kept in DB. |
 | Validation | Pydantic v2 | Same models in OpenAPI and runtime. |
 | File uploads | python-multipart + StaticFiles | Photos persisted on a Docker volume, served from `/media/...`. |
@@ -33,7 +33,7 @@ Non-goals:
 
 Deliberately avoided:
 
-- An ORM. Motor + light helpers keep the service code close to the document shape and avoid a leaky abstraction.
+- An ORM. PyMongo's async API + light helpers keep the service code close to the document shape and avoid a leaky abstraction.
 - Background-task framework (Celery/RQ). The only periodic job is hold expiry; a `asyncio.create_task` loop is enough.
 
 ---
@@ -50,13 +50,14 @@ app/
                      manager, owner, admin).
   utils/             ObjectId helpers, file upload helpers.
   seed.py            Dev dataset seeder.
-  seed_player_bookings.py  Per-player booking seeder (status variants).
+  reissue_qr_tokens.py / find_bad_numbers.py  One-off maintenance scripts.
+tests/               pytest suite (real MongoDB, httpx ASGI client).
 ```
 
 Rules of thumb:
 
 - **Routers stay thin.** They parse input, call a service, wrap the result with `success(...)`.
-- **Services stay focused.** They take a Motor `db` handle and primitive args; they don't import FastAPI or know about routers.
+- **Services stay focused.** They take an async PyMongo `db` handle and primitive args; they don't import FastAPI or know about routers.
 - **No cross-service imports inside services** (apart from `serializers`, `notification_service` and `sms_service`, all of which are leaves — they import nothing from `services/`). If two services need to coordinate (e.g. payment completion needs booking & slot updates), do it from the calling service in one place rather than weaving dependencies.
 
 ---

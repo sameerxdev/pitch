@@ -90,8 +90,19 @@ class BodySizeLimitMiddleware:
                 await self._reject(send)
 
 
-class NoSniffMiddleware:
-    """Adds X-Content-Type-Options: nosniff to every response (incl. /media files)."""
+# Sent on every response, including /media files. HSTS is added by the HTTPS
+# proxy (deploy/Caddyfile), which is the only place that knows TLS is in use.
+SECURITY_HEADERS = [
+    (b"x-content-type-options", b"nosniff"),
+    (b"x-frame-options", b"DENY"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
+    (b"cross-origin-resource-policy", b"same-site"),
+]
+
+
+class SecurityHeadersMiddleware:
+    """Adds baseline security headers to every response."""
 
     def __init__(self, app):
         self.app = app
@@ -101,11 +112,12 @@ class NoSniffMiddleware:
             await self.app(scope, receive, send)
             return
 
-        async def send_with_header(message):
+        async def send_with_headers(message):
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers", []))
-                headers.append((b"x-content-type-options", b"nosniff"))
+                present = {name.lower() for name, _ in headers}
+                headers.extend(h for h in SECURITY_HEADERS if h[0] not in present)
                 message = {**message, "headers": headers}
             await send(message)
 
-        await self.app(scope, receive, send_with_header)
+        await self.app(scope, receive, send_with_headers)

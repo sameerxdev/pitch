@@ -55,5 +55,7 @@ class ManagerAssignmentOut(BaseModel):
     manager_name: Optional[str] = None
     manager_phone: str
     is_active: bool
+    # pending (awaiting the invitee) | active | declined | removed
+    status: str = "active"
     is_pending_signup: bool = False
     assigned_at: str

@@ -1,0 +1,38 @@
+# HTTPS front for the PITCH API. Caddy gets and renews the Let's Encrypt
+# certificate for PITCH_DOMAIN automatically (ports 80 and 443 must be open).
+{
+	email {$ACME_EMAIL}
+}
+
+{$PITCH_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# Uploaded photos straight from the volume (read-only), no directory listing.
+	handle_path /media/* {
+		root * /srv/media
+		file_server
+	}
+
+	# Interactive docs are disabled in production anyway; keep them unreachable.
+	@docs path /docs* /redoc* /openapi.json
+	respond @docs 404
+
+	handle {
+		reverse_proxy api:8000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

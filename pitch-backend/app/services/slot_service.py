@@ -3,8 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Optional
 
-from bson import ObjectId
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import DuplicateKeyError
 
 from app.core.config import settings
@@ -21,7 +20,7 @@ def _parse_date(value: str) -> date:
 
 
 async def list_slots(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     ground_id: str,
     *,
     date_str: Optional[str] = None,
@@ -66,7 +65,7 @@ async def list_slots(
 
 
 async def update_slot(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     ground_id: str,
     slot_id: str,
     body: UpdateSlotBody,
@@ -97,7 +96,7 @@ async def update_slot(
 
 
 async def apply_slots(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     ground_id: str,
     body: ApplySlotsBody,
 ) -> dict:
@@ -208,7 +207,7 @@ async def apply_slots(
     }
 
 
-async def release_expired_holds(db: AsyncIOMotorDatabase) -> int:
+async def release_expired_holds(db: AsyncDatabase) -> int:
     """Release any on_hold slots whose hold_expires_at has passed; cancel the associated bookings."""
     now = utcnow()
     expired_cancel = {"$set": {"status": "cancelled", "cancelled_at": now, "cancellation_reason": "Hold expired"}}

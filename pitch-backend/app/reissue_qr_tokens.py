@@ -13,14 +13,14 @@ from __future__ import annotations
 
 import asyncio
 
-from motor.motor_asyncio import AsyncIOMotorClient
+from pymongo import AsyncMongoClient
 
 from app.core.config import settings
 from app.services.booking_service import issue_qr_token
 
 
 async def main() -> None:
-    client = AsyncIOMotorClient(settings.MONGO_URI)
+    client = AsyncMongoClient(settings.MONGO_URI)
     db = client[settings.MONGO_DB]
     updated = 0
     async for booking in db.bookings.find({"status": "confirmed"}):
@@ -28,7 +28,7 @@ async def main() -> None:
         await db.bookings.update_one({"_id": booking["_id"]}, {"$set": {"qr_token": token, "qr_code": token}})
         updated += 1
     print(f"Re-issued QR tokens for {updated} confirmed booking(s).")
-    client.close()
+    await client.close()
 
 
 if __name__ == "__main__":

@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import logging
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 from typing import Optional
 
 import jwt
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 from pymongo import ReturnDocument
 
 from app.core.config import settings
@@ -25,17 +25,24 @@ from app.core.security import (
     utcnow,
     verify_secret,
 )
+from app.core import ratelimit
+from app.core.exceptions import AppError
 from app.services import sms_service
 from app.utils.ids import to_oid
 
 logger = logging.getLogger(__name__)
 
 
+# A rotated refresh token replayed within this window is treated as a client
+# retry (lost response), not theft.
+REFRESH_REUSE_GRACE_SECONDS = 120
+
+
 def _gen_otp(length: int) -> str:
     return "".join(str(secrets.randbelow(10)) for _ in range(length))
 
 
-async def _enforce_otp_rate_limit(db: AsyncIOMotorDatabase, phone: str) -> None:
+async def _enforce_otp_rate_limit(db: AsyncDatabase, phone: str) -> None:
     """Throttle OTP sends per phone: a short resend cooldown plus an hourly cap.
 
     Requests are logged in `otp_requests`, which carries a TTL index on
@@ -71,11 +78,21 @@ async def _enforce_otp_rate_limit(db: AsyncIOMotorDatabase, phone: str) -> None:
     )
 
 
-async def request_otp(db: AsyncIOMotorDatabase, phone: str) -> dict:
+async def request_otp(db: AsyncDatabase, phone: str) -> dict:
     if settings.AUTH_BYPASS_OTP:
         # OTP service disabled — verify-otp will accept any code.
         return {"expires_in": settings.OTP_TTL_SECONDS, "debug_otp": "bypass"}
     await _enforce_otp_rate_limit(db, phone)
+    # Platform-wide daily cap: protects the SMS SIM from being blocked by the
+    # carrier (and real people from spam) when someone cycles random numbers.
+    try:
+        await ratelimit.hit(
+            db, "otp-sms-daily", "all", limit=settings.OTP_DAILY_SMS_CAP, window_seconds=86400,
+            code="OTP_DAILY_CAP", message="We can't send more codes right now. Please try again later.",
+        )
+    except AppError:
+        logger.error("OTP daily SMS cap (%d) reached; refusing to send more codes today", settings.OTP_DAILY_SMS_CAP)
+        raise
     code = _gen_otp(settings.OTP_LENGTH)
     expires_at = utcnow() + timedelta(seconds=settings.OTP_TTL_SECONDS)
     await db.otp_codes.delete_many({"phone": phone})
@@ -103,7 +120,7 @@ async def request_otp(db: AsyncIOMotorDatabase, phone: str) -> dict:
     return out
 
 
-async def _consume_otp(db: AsyncIOMotorDatabase, phone: str, otp: str) -> None:
+async def _consume_otp(db: AsyncDatabase, phone: str, otp: str) -> None:
     """Check an OTP, counting the attempt atomically *before* comparing.
 
     Reserving the attempt with one find_one_and_update means concurrent guesses
@@ -135,22 +152,27 @@ async def _consume_otp(db: AsyncIOMotorDatabase, phone: str, otp: str) -> None:
         raise validation_error("OTP not requested or expired.")
 
 
-async def verify_otp(db: AsyncIOMotorDatabase, phone: str, otp: str) -> dict:
+async def verify_otp(db: AsyncDatabase, phone: str, otp: str) -> dict:
     if not settings.AUTH_BYPASS_OTP:
+        # Guesses are bounded per code (OTP_MAX_ATTEMPTS) and codes per phone
+        # (OTP_MAX_REQUESTS_PER_HOUR). No extra per-phone verify counter: anyone
+        # could trip it with wrong guesses and lock the real owner out.
         await _consume_otp(db, phone, otp)
 
     user = await db.users.find_one({"phone": phone})
+    if user and user.get("deleted_at"):
+        # Deleted before phones were released on deletion: release it now so
+        # this login starts a fresh account instead of a dead one.
+        await db.users.update_one({"_id": user["_id"]}, {"$set": {"phone": f"deleted:{user['_id']}"}})
+        user = None
     if not user:
-        # First-time login: default to player; promote to manager if an owner has
-        # already issued an assignment against this phone number.
-        role = "player"
-        assignment = await db.manager_assignments.find_one({"manager_phone": phone, "is_active": True})
-        if assignment:
-            role = "manager"
+        # First-time login is always a player. A pending manager invite for this
+        # phone shows up in the app for them to accept (sc-82); it never changes
+        # their role on its own.
         doc = {
             "phone": phone,
             "full_name": None,
-            "role": role,
+            "role": "player",
             "city": None,
             "is_verified": True,
             "fcm_token": None,
@@ -158,36 +180,17 @@ async def verify_otp(db: AsyncIOMotorDatabase, phone: str, otp: str) -> dict:
         }
         result = await db.users.insert_one(doc)
         doc["_id"] = result.inserted_id
-        # If a manager invite created a placeholder assignment, attach the manager_id now.
-        if assignment:
-            await db.manager_assignments.update_many(
-                {"manager_phone": phone},
-                {"$set": {"manager_id": result.inserted_id}},
-            )
         user = doc
     else:
         # Fail the login itself rather than handing out tokens that 403 on every call.
         if user.get("is_suspended"):
             raise forbidden("This account has been suspended. Contact support.")
-        # Re-evaluate manager role for existing players if they have an active assignment
-        if user.get("role") == "player":
-            assignment = await db.manager_assignments.find_one({"manager_id": user["_id"], "is_active": True})
-            if not assignment:
-                assignment = await db.manager_assignments.find_one({"manager_phone": phone, "is_active": True})
-                if assignment:
-                    await db.manager_assignments.update_many(
-                        {"manager_phone": phone},
-                        {"$set": {"manager_id": user["_id"]}},
-                    )
-            if assignment:
-                await db.users.update_one({"_id": user["_id"]}, {"$set": {"role": "manager"}})
-                user["role"] = "manager"
 
     tokens = await _issue_tokens(db, str(user["_id"]))
     return {"user": user, **tokens}
 
 
-async def _issue_tokens(db: AsyncIOMotorDatabase, user_id: str) -> dict:
+async def _issue_tokens(db: AsyncDatabase, user_id: str) -> dict:
     access = create_access_token(user_id)
     refresh, refresh_expires = create_refresh_token(user_id)
     await db.refresh_tokens.insert_one(
@@ -201,7 +204,7 @@ async def _issue_tokens(db: AsyncIOMotorDatabase, user_id: str) -> dict:
     return {"access_token": access, "refresh_token": refresh}
 
 
-async def refresh_tokens(db: AsyncIOMotorDatabase, refresh_token: str) -> dict:
+async def refresh_tokens(db: AsyncDatabase, refresh_token: str) -> dict:
     try:
         payload = decode_token(refresh_token)
     except jwt.PyJWTError:
@@ -212,16 +215,53 @@ async def refresh_tokens(db: AsyncIOMotorDatabase, refresh_token: str) -> dict:
     if not user_id:
         raise unauthorized("Refresh token missing subject.")
     token_hash = hash_secret(refresh_token)
-    record = await db.refresh_tokens.find_one({"token_hash": token_hash})
+    now = utcnow()
+    # Rotate atomically: only one request can ever spend a given refresh token.
+    # The spent record is kept for a day (TTL) so a replay can be recognised.
+    record = await db.refresh_tokens.find_one_and_update(
+        {"token_hash": token_hash, "rotated_at": None},
+        {"$set": {"rotated_at": now, "expires_at": now + timedelta(days=1)}},
+    )
     if not record:
+        spent = await db.refresh_tokens.find_one({"token_hash": token_hash})
+        if spent and spent.get("rotated_at"):
+            rotated_at = spent["rotated_at"]
+            if rotated_at.tzinfo is None:
+                rotated_at = rotated_at.replace(tzinfo=timezone.utc)
+            if (now - rotated_at).total_seconds() > REFRESH_REUSE_GRACE_SECONDS:
+                # An old, already-rotated token is being replayed: treat it as
+                # stolen and end every session of this user.
+                logger.warning("Refresh token reuse for user %s; revoking all sessions", user_id)
+                await db.refresh_tokens.delete_many({"user_id": spent["user_id"]})
+            # Within the grace window it's most likely the app retrying after a
+            # lost response on a flaky network: refuse, but don't punish.
         raise unauthorized("Refresh token has been revoked.")
-    # rotate
-    await db.refresh_tokens.delete_one({"_id": record["_id"]})
+    user = await db.users.find_one({"_id": record["user_id"]})
+    if not user or user.get("deleted_at"):
+        raise unauthorized("User no longer exists.")
+    if user.get("is_suspended"):
+        raise forbidden("This account has been suspended. Contact support.")
     return await _issue_tokens(db, user_id)
 
 
-async def logout(db: AsyncIOMotorDatabase, user_id: str, refresh_token: Optional[str] = None) -> None:
+async def logout_with_refresh_token(db: AsyncDatabase, refresh_token: str) -> None:
+    """Logout when the access token has expired: the refresh token identifies the session."""
+    try:
+        payload = decode_token(refresh_token)
+    except jwt.PyJWTError:
+        raise unauthorized("Invalid refresh token.")
+    if payload.get("type") != "refresh" or not payload.get("sub"):
+        raise unauthorized("Wrong token type.")
+    record = await db.refresh_tokens.find_one_and_delete({"token_hash": hash_secret(refresh_token)})
+    if record:
+        await db.users.update_one({"_id": record["user_id"]}, {"$set": {"fcm_token": None}})
+
+
+async def logout(db: AsyncDatabase, user_id: str, refresh_token: Optional[str] = None) -> None:
+    uid = to_oid(user_id)
     if refresh_token:
-        await db.refresh_tokens.delete_one({"token_hash": hash_secret(refresh_token)})
+        await db.refresh_tokens.delete_one({"token_hash": hash_secret(refresh_token), "user_id": uid})
     else:
-        await db.refresh_tokens.delete_many({"user_id": to_oid(user_id)})
+        await db.refresh_tokens.delete_many({"user_id": uid})
+    # Stop pushes (booking details, QR codes) reaching a logged-out device.
+    await db.users.update_one({"_id": uid}, {"$set": {"fcm_token": None}})

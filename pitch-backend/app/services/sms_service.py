@@ -60,7 +60,8 @@ async def send_sms(phone: str, text: str) -> None:
     if provider == "smsgate":
         await _send_via_smsgate(phone, text)
     elif provider == "console":
-        logger.info("[console SMS] to %s: %s", phone, text)
+        # Development only: config refuses SMS_PROVIDER=console outside development.
+        logger.info("[console SMS] to %s: %s", _mask(phone), text)
     else:
         raise SmsSendError(f"Unknown SMS_PROVIDER '{settings.SMS_PROVIDER}'.")
 
