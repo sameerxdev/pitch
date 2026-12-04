@@ -9,6 +9,7 @@ from typing import Any, Optional
 import jwt
 
 from app.core.config import settings
+from app.core.timeutils import slot_time
 
 
 def utcnow() -> datetime:
@@ -59,17 +60,34 @@ def decode_token(token: str) -> dict[str, Any]:
     return jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
 
 
-def create_qr_token(booking_id: str, ground_id: str) -> str:
+QR_AUDIENCE = "pitch-gate"
+
+
+def create_qr_token(booking_id: str, ground_id: str, slot_date: str, end_hour: int) -> str:
+    """Gate pass for one booking, valid until QR_TOKEN_GRACE_HOURS after the slot ends.
+
+    Signed with QR_SECRET (not JWT_SECRET) and scoped by audience, so a QR token
+    can never be used as, or turned into, a login token.
+    """
     now = utcnow()
+    expires = slot_time(slot_date, end_hour) + timedelta(hours=settings.QR_TOKEN_GRACE_HOURS)
     payload = {
         "sub": booking_id,
         "ground_id": ground_id,
         "type": "qr",
+        "aud": QR_AUDIENCE,
         "iat": int(now.timestamp()),
+        "exp": int(expires.timestamp()),
         "jti": secrets.token_urlsafe(8),
     }
-    return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+    return jwt.encode(payload, settings.QR_SECRET, algorithm=settings.JWT_ALGORITHM)
 
 
 def decode_qr_token(token: str) -> dict[str, Any]:
-    return jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
+    return jwt.decode(
+        token,
+        settings.QR_SECRET,
+        algorithms=[settings.JWT_ALGORITHM],
+        audience=QR_AUDIENCE,
+        options={"require": ["exp", "sub", "aud"]},
+    )

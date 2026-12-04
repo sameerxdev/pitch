@@ -16,7 +16,7 @@ from typing import Any, Iterable, Optional
 
 import httpx
 from bson import ObjectId
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.config import settings
 
@@ -30,6 +30,15 @@ def _is_expo_token(token: Optional[str]) -> bool:
     return bool(token) and token.startswith(_EXPO_PREFIXES)
 
 
+def _push_headers() -> dict:
+    headers = {"accept": "application/json", "content-type": "application/json"}
+    # With "enhanced push security" on in the Expo project, only requests that
+    # carry this token can push to our users' devices.
+    if settings.EXPO_ACCESS_TOKEN:
+        headers["authorization"] = f"Bearer {settings.EXPO_ACCESS_TOKEN}"
+    return headers
+
+
 async def _post_messages(messages: list[dict[str, Any]]) -> None:
     if not messages:
         return
@@ -38,7 +47,7 @@ async def _post_messages(messages: list[dict[str, Any]]) -> None:
             response = await client.post(
                 settings.EXPO_PUSH_URL,
                 json=messages,
-                headers={"accept": "application/json", "content-type": "application/json"},
+                headers=_push_headers(),
             )
         if response.status_code >= 400:
             logger.warning("Expo push rejected (%s): %s", response.status_code, response.text[:500])
@@ -46,7 +55,7 @@ async def _post_messages(messages: list[dict[str, Any]]) -> None:
         logger.warning("Expo push send failed: %s", exc)
 
 
-async def _tokens_for_users(db: AsyncIOMotorDatabase, user_ids: Iterable[ObjectId]) -> list[str]:
+async def _tokens_for_users(db: AsyncDatabase, user_ids: Iterable[ObjectId]) -> list[str]:
     ids = [uid for uid in user_ids if uid is not None]
     if not ids:
         return []
@@ -55,7 +64,7 @@ async def _tokens_for_users(db: AsyncIOMotorDatabase, user_ids: Iterable[ObjectI
 
 
 async def notify_users(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     user_ids: Iterable[ObjectId],
     *,
     title: str,
@@ -90,7 +99,7 @@ _background_tasks: set[asyncio.Task] = set()
 
 # ---- Ground staff lookup ----------------------------------------------------
 
-async def _ground_staff_ids(db: AsyncIOMotorDatabase, ground_id: ObjectId) -> list[ObjectId]:
+async def _ground_staff_ids(db: AsyncDatabase, ground_id: ObjectId) -> list[ObjectId]:
     """Owner + every active manager assigned to a ground."""
     ids: list[ObjectId] = []
     ground = await db.grounds.find_one({"_id": ground_id}, {"owner_id": 1})
@@ -111,7 +120,7 @@ def _slot_label(booking: dict) -> str:
     return f"{booking.get('slot_date', '')} {booking.get('start_hour', 0)}:00"
 
 
-async def notify_booking_confirmed(db: AsyncIOMotorDatabase, booking: dict) -> None:
+async def notify_booking_confirmed(db: AsyncDatabase, booking: dict) -> None:
     """Payment cleared — tell the player, and give the ground staff a heads-up."""
     await notify_users(
         db,
@@ -129,7 +138,18 @@ async def notify_booking_confirmed(db: AsyncIOMotorDatabase, booking: dict) -> N
     )
 
 
-async def notify_booking_cancelled(db: AsyncIOMotorDatabase, booking: dict, reason: str) -> None:
+async def notify_booking_reminder(db: AsyncDatabase, booking: dict) -> None:
+    """The slot starts within the hour — remind the player and point them at the QR."""
+    await notify_users(
+        db,
+        [booking["player_id"]],
+        title="Your game starts soon 🏏",
+        body=f"{booking.get('ground_name', 'Your ground')} at {booking.get('start_hour', 0)}:00. Have your QR code ready at the gate.",
+        data={"type": "booking_reminder", "booking_id": str(booking["_id"])},
+    )
+
+
+async def notify_booking_cancelled(db: AsyncDatabase, booking: dict, reason: str) -> None:
     await notify_users(
         db,
         [booking["player_id"]],
@@ -146,7 +166,7 @@ async def notify_booking_cancelled(db: AsyncIOMotorDatabase, booking: dict, reas
     )
 
 
-async def notify_booking_completed(db: AsyncIOMotorDatabase, booking: dict) -> None:
+async def notify_booking_completed(db: AsyncDatabase, booking: dict) -> None:
     await notify_users(
         db,
         [booking["player_id"]],
@@ -156,17 +176,17 @@ async def notify_booking_completed(db: AsyncIOMotorDatabase, booking: dict) -> N
     )
 
 
-async def notify_manager_assigned(db: AsyncIOMotorDatabase, manager_id: ObjectId, ground_name: str) -> None:
+async def notify_manager_invited(db: AsyncDatabase, manager_id: ObjectId, ground_name: str) -> None:
     await notify_users(
         db,
         [manager_id],
-        title="You're now a ground manager",
-        body=f"You've been assigned to {ground_name}. Log in to manage bookings.",
-        data={"type": "manager_assigned"},
+        title="Manager invite",
+        body=f"You've been invited to manage {ground_name}. Open PITCH to accept or decline.",
+        data={"type": "manager_invite"},
     )
 
 
-async def notify_ground_status(db: AsyncIOMotorDatabase, ground: dict, status: str, reason: Optional[str]) -> None:
+async def notify_ground_status(db: AsyncDatabase, ground: dict, status: str, reason: Optional[str]) -> None:
     """Admin verified / rejected / suspended a ground — tell its owner."""
     titles = {
         "active": "Ground approved ✅",
@@ -186,7 +206,7 @@ async def notify_ground_status(db: AsyncIOMotorDatabase, ground: dict, status: s
     )
 
 
-async def notify_review_reply(db: AsyncIOMotorDatabase, review: dict, ground_name: str) -> None:
+async def notify_review_reply(db: AsyncDatabase, review: dict, ground_name: str) -> None:
     await notify_users(
         db,
         [review["player_id"]],

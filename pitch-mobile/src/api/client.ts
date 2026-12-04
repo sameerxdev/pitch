@@ -16,12 +16,16 @@ interface RetryableRequest extends InternalAxiosRequestConfig {
   _retry?: boolean;
 }
 
-apiClient.interceptors.request.use(async (config) => {
-  const path = config.url ?? "";
-  const isAuthRoute =
-    path.startsWith("/auth/") || path.includes("/auth/");
+// Exactly these routes are called without an access token. Everything else,
+// including /auth/logout, sends one.
+const UNAUTHENTICATED_ROUTES = new Set(["/auth/request-otp", "/auth/verify-otp", "/auth/refresh"]);
 
-  if (!isAuthRoute) {
+function routePath(url: string | undefined): string {
+  return (url ?? "").split("?")[0].replace(/\/+$/, "");
+}
+
+apiClient.interceptors.request.use(async (config) => {
+  if (!UNAUTHENTICATED_ROUTES.has(routePath(config.url))) {
     const token = await SecureStore.getItemAsync("access_token");
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
@@ -30,32 +34,53 @@ apiClient.interceptors.request.use(async (config) => {
   return config;
 });
 
+// One refresh at a time: concurrent 401s all wait for the same rotation instead
+// of each spending the (single-use) refresh token and logging the user out.
+let refreshInFlight: Promise<string> | null = null;
+
+async function refreshAccessToken(): Promise<string> {
+  const refreshToken = await SecureStore.getItemAsync("refresh_token");
+  if (!refreshToken) throw new Error("No refresh token");
+  const { data: envelope } = await axios.post<{
+    data: { access_token: string; refresh_token: string };
+  }>(`${Config.API_BASE_URL}/auth/refresh`, { refresh_token: refreshToken });
+  const { access_token, refresh_token } = envelope.data;
+  await SecureStore.setItemAsync("access_token", access_token);
+  await SecureStore.setItemAsync("refresh_token", refresh_token);
+  return access_token;
+}
+
 apiClient.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
-    const originalRequest = error.config as RetryableRequest;
+    const originalRequest = error.config as RetryableRequest | undefined;
+    const path = routePath(originalRequest?.url);
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (
+      originalRequest &&
+      error.response?.status === 401 &&
+      !originalRequest._retry &&
+      !UNAUTHENTICATED_ROUTES.has(path) &&
+      path !== "/auth/logout"
+    ) {
       originalRequest._retry = true;
       try {
-        const refreshToken = await SecureStore.getItemAsync("refresh_token");
-        if (!refreshToken) throw new Error("No refresh token");
-
-        const { data: envelope } = await axios.post<{
-          data: { access_token: string; refresh_token: string };
-        }>(`${Config.API_BASE_URL}/auth/refresh`, {
-          refresh_token: refreshToken,
+        refreshInFlight ??= refreshAccessToken().finally(() => {
+          refreshInFlight = null;
         });
-
-        const { access_token, refresh_token } = envelope.data;
-        await SecureStore.setItemAsync("access_token", access_token);
-        await SecureStore.setItemAsync("refresh_token", refresh_token);
-
-        originalRequest.headers.Authorization = `Bearer ${access_token}`;
+        const accessToken = await refreshInFlight;
+        originalRequest.headers.Authorization = `Bearer ${accessToken}`;
         return apiClient(originalRequest);
-      } catch {
-        const { useAuthStore } = await import("@/stores/authStore");
-        useAuthStore.getState().logout();
+      } catch (refreshError) {
+        // Only a definite "no" from the server ends the session. Network
+        // errors, timeouts, 5xx and 429 (busy shared carrier IPs) keep the user
+        // signed in; the request fails and can be retried.
+        const status = axios.isAxiosError(refreshError) ? refreshError.response?.status : undefined;
+        const noRefreshToken = refreshError instanceof Error && refreshError.message === "No refresh token";
+        if (status === 401 || status === 403 || noRefreshToken) {
+          const { useAuthStore } = await import("@/stores/authStore");
+          await useAuthStore.getState().logout();
+        }
       }
     }
 
@@ -76,10 +101,14 @@ export function getApiErrorCode(error: unknown): string | null {
 export function getApiErrorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
     if (error.code === "ECONNABORTED" || error.message.includes("timeout")) {
-      return "Cannot reach the server. Check Wi‑Fi and that EXPO_PUBLIC_API_BASE_URL matches your PC IP (see Metro QR URL).";
+      return __DEV__
+        ? "Cannot reach the server. Check Wi‑Fi and that EXPO_PUBLIC_API_BASE_URL matches your PC IP (see Metro QR URL)."
+        : "The server is taking too long to respond. Check your connection and try again.";
     }
     if (error.message === "Network Error" || !error.response) {
-      return "Network error. Use the same Wi‑Fi as your dev machine and update the API URL in .env.";
+      return __DEV__
+        ? "Network error. Use the same Wi‑Fi as your dev machine and update the API URL in .env."
+        : "No connection. Check your internet and try again.";
     }
     return (
       (error.response?.data as { error?: { message?: string } })?.error

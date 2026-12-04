@@ -147,6 +147,7 @@ def assignment_to_out(assignment: dict, ground: dict, manager: Optional[dict]) -
         "manager_name": (manager or {}).get("full_name") or None,
         "manager_phone": (manager or {}).get("phone") or assignment.get("manager_phone", ""),
         "is_active": assignment.get("is_active", True),
+        "status": assignment.get("status") or ("active" if assignment.get("is_active", True) and manager_id else "pending"),
         "is_pending_signup": manager_id is None,
         "assigned_at": iso(assignment.get("assigned_at")),
     }

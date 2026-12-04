@@ -25,7 +25,7 @@ Non-goals:
 |---|---|---|
 | Language | Python 3.12 | Strong async support, fast iteration. |
 | Web framework | FastAPI | OpenAPI out of the box, Pydantic-native validation, async-first. |
-| Database | MongoDB 7 (via Motor) | Document model matches denormalized booking/slot shape; easy schema evolution. |
+| Database | MongoDB 7 (via the PyMongo async API) | Document model matches denormalized booking/slot shape; easy schema evolution. |
 | Auth | JWT (PyJWT) | Stateless access tokens, refresh-token rotation kept in DB. |
 | Validation | Pydantic v2 | Same models in OpenAPI and runtime. |
 | File uploads | python-multipart + StaticFiles | Photos persisted on a Docker volume, served from `/media/...`. |
@@ -33,7 +33,7 @@ Non-goals:
 
 Deliberately avoided:
 
-- An ORM. Motor + light helpers keep the service code close to the document shape and avoid a leaky abstraction.
+- An ORM. PyMongo's async API + light helpers keep the service code close to the document shape and avoid a leaky abstraction.
 - Background-task framework (Celery/RQ). The only periodic job is hold expiry; a `asyncio.create_task` loop is enough.
 
 ---
@@ -50,13 +50,14 @@ app/
                      manager, owner, admin).
   utils/             ObjectId helpers, file upload helpers.
   seed.py            Dev dataset seeder.
-  seed_player_bookings.py  Per-player booking seeder (status variants).
+  reissue_qr_tokens.py / find_bad_numbers.py  One-off maintenance scripts.
+tests/               pytest suite (real MongoDB, httpx ASGI client).
 ```
 
 Rules of thumb:
 
 - **Routers stay thin.** They parse input, call a service, wrap the result with `success(...)`.
-- **Services stay focused.** They take a Motor `db` handle and primitive args; they don't import FastAPI or know about routers.
+- **Services stay focused.** They take an async PyMongo `db` handle and primitive args; they don't import FastAPI or know about routers.
 - **No cross-service imports inside services** (apart from `serializers`, `notification_service` and `sms_service`, all of which are leaves — they import nothing from `services/`). If two services need to coordinate (e.g. payment completion needs booking & slot updates), do it from the calling service in one place rather than weaving dependencies.
 
 ---
@@ -78,7 +79,8 @@ OTP-based, phone-only. Spec defines a request → verify → JWT-pair flow.
 - **OTP storage:** Hashed via SHA-256 in `otp_codes`. TTL index on `expires_at` auto-cleans.
 - **Access token:** JWT, 60-min default, `sub = user_id`, `type = "access"`.
 - **Refresh token:** JWT issued at verify time. Its **hash** is stored in `refresh_tokens` with the same expiry; refresh rotates the row.
-- **QR token:** A separate JWT (`type = "qr"`) issued on payment completion, embedded in `booking.qr_code`. Validated on `POST /bookings/{id}/arrive` against subject, ground, and ±30 min time window.
+- **QR token:** A separate JWT (`type = "qr"`, `aud = "pitch-gate"`) issued on payment completion and embedded in `booking.qr_code`. Signed with its own `QR_SECRET` (never `JWT_SECRET`), and expires `QR_TOKEN_GRACE_HOURS` after the slot ends. Validated on `POST /bookings/{id}/arrive` against subject, ground, and ±30 min time window.
+- **Secrets:** outside `APP_ENV=development` the app refuses to start unless `JWT_SECRET` and `QR_SECRET` are set, ≥ 32 characters, not a known default, and different from each other. In development, empty values fall back to fixed dev-only secrets.
 
 ### Dev shortcuts
 
@@ -148,7 +150,10 @@ booking.arrived    ─ POST /bookings/{id}/complete ─►  booking.completed (r
 booking.*          ─ DELETE /bookings/{id} ──────►  booking.cancelled  +  slot.available
 ```
 
-The hold is atomic: `update_one({status: "available"})` flips to `on_hold` and the `modified_count` decides success. A duplicate hold attempt loses the race cleanly with `SLOT_NOT_AVAILABLE`.
+The hold is atomic: `update_one({status: "available"})` flips to `on_hold` and the `modified_count` decides success. A duplicate hold attempt loses the race cleanly with `SLOT_NOT_AVAILABLE`. The slot stores `active_booking_id` (the booking id is generated before the hold), so later steps act on exactly that booking.
+
+Every later transition is a conditional update on the expected state, checked via `modified_count`:
+payment completion claims the slot only while `status: on_hold` **and** `active_booking_id` is this booking, then moves the booking `on_hold → confirmed` (otherwise the payment is flagged `requires_refund`); cancel only from `on_hold|confirmed`; arrive only from `confirmed`; complete only from `arrived`; managers/owners can't change the status of a held or booked slot; and slot templates (`apply`) never overwrite a held/booked slot. So a hold that expires, is cancelled or is paid twice can never leave two players confirmed for one slot.
 
 A background loop in `app/services/jobs.py` runs every 60 s, releases expired holds, and cancels the matching booking with `cancellation_reason = "Hold expired"`.
 
@@ -201,7 +206,8 @@ Every error response shares one shape:
 ## 10. File uploads
 
 - Multipart only; field name `photos` (array).
-- `app/utils/files.py` validates content-type (`image/jpeg|png|webp`), enforces per-endpoint count caps (8 for grounds, 3 for reviews), and writes random filenames into `UPLOAD_DIR`.
+- `app/utils/files.py` reads each file in chunks up to `MAX_UPLOAD_BYTES` (5 MB), identifies JPEG/PNG/WebP from the file's own bytes (the client's content type is ignored), enforces per-endpoint count caps (8 for grounds, 3 for reviews), and only writes random filenames into `UPLOAD_DIR` once every file has passed. Routes check permissions before saving and delete the files if the request fails afterwards.
+- `app/core/limits.py` caps every request body at `MAX_REQUEST_BYTES` (45 MB) and adds `X-Content-Type-Options: nosniff` to every response, `/media` included.
 - The directory is bind-mounted to a Docker volume and served at `/media/...` so URLs are stable.
 
 For production cloud storage (S3, etc.), swap `save_images` for a presigned-URL flow without changing routes.

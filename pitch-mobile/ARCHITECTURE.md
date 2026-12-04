@@ -27,13 +27,13 @@ Non-goals:
 | Styling | NativeWind 4 (Tailwind) | Class-string DX, no runtime stylesheet plumbing. |
 | Server state | TanStack Query v5 | Caching, retries, polling (used for payment status + slot refresh). |
 | Client state | Zustand | Tiny, no provider tree, fits auth/session needs. |
-| Forms | react-hook-form + zod | Inline validation, same schemas usable on backend later. |
+| Validation | zod | Shared input schemas in `src/utils/validators.ts`. |
 | HTTP | axios | Interceptors for auth header + refresh-token rotation. |
 | Persistent storage | expo-secure-store | Stores access/refresh tokens encrypted at rest. |
 | QR | expo-camera + react-native-qrcode-svg | Camera scan for managers, SVG render for players. |
-| Maps | react-native-maps | Ground location pickers and detail screens. |
+| Maps | react-native-maps | Player Explore map and the owner's ground location picker. |
 | Charts | victory-native | Owner analytics dashboard. |
-| Push | expo-notifications | Registers an FCM token via `PATCH /users/me`. |
+| Push | expo-notifications | Registers an Expo push token via `PATCH /users/me`; the backend sends through Expo's push service. |
 
 Deliberately avoided:
 

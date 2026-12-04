@@ -155,7 +155,10 @@ export interface ManagerAssignment {
   manager_id: string | null;
   manager_name: string | null;
   manager_phone: string;
+  /** True only once the invitee has accepted. */
   is_active: boolean;
+  /** Invites need the invitee's consent: pending -> active, or declined / removed. */
+  status: "pending" | "active" | "declined" | "removed";
   /** True when the invite is still waiting on the phone's first login. */
   is_pending_signup: boolean;
   assigned_at: string;

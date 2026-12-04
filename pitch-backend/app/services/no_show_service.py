@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta
 
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.security import utcnow
 from app.core.timeutils import PKT, slot_time
@@ -29,7 +29,7 @@ def _slot_end(booking: dict) -> datetime | None:
         return None
 
 
-async def mark_missed_bookings(db: AsyncIOMotorDatabase) -> int:
+async def mark_missed_bookings(db: AsyncDatabase) -> int:
     """Flip `confirmed` bookings past their slot end + grace window to `no_show`."""
     now = utcnow()
     cutoff_date = (now - timedelta(hours=NO_SHOW_GRACE_HOURS)).astimezone(PKT).date().isoformat()
