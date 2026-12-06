@@ -64,7 +64,23 @@ Error responses:
 ```
 
 - `details` is optional; map field names to string arrays for validation errors.
-- HTTP status: `400` validation, `401` unauthenticated, `403` forbidden, `404` not found, `409` conflict, `422` business rule violation.
+- HTTP status: `400` validation, `401` unauthenticated, `403` forbidden, `404` not found, `409` conflict, `422` business rule violation, `429` rate limited.
+- Money inputs reject `Infinity`/`NaN`; hourly rates are capped at 100,000 and slot
+  prices / amounts at 2,500,000 PKR (`400`).
+
+### 1.2.1 Rate limits
+
+`429 RATE_LIMITED` (with a `Retry-After` header and `details.retry_after_seconds`) when a
+limit is exceeded. Defaults (all configurable, see `.env.example`):
+
+| What | Limit |
+|---|---|
+| `POST /auth/request-otp` | 5 per IP per 10 min and 20 per IP per day, plus per-phone cooldown/hourly cap (`422 OTP_COOLDOWN` / `OTP_RATE_LIMITED`) |
+| SMS codes sent, platform-wide | 600 per day → `429 OTP_DAILY_CAP` |
+| `POST /auth/verify-otp` | 20 per IP per 10 min; 3 guesses per code (`OTP_MAX_ATTEMPTS`) |
+| `POST /auth/refresh` | 60 per IP per 10 min |
+| `POST /bookings` | 20 per player per hour; at most **2** unpaid holds at once (`422 TOO_MANY_HOLDS`) |
+| Uploads (`POST /reviews`, `POST /owner/grounds`) | 20 per user per hour |
 
 ### 1.3 Pagination
 
@@ -109,6 +125,11 @@ Used for:
 
 - Owner create ground (max **8** photos — `MAX_GROUND_PHOTOS`)
 - Review submission (max **3** photos — `MAX_REVIEW_PHOTOS`)
+
+Limits: each photo ≤ **5 MB** (`MAX_UPLOAD_BYTES`, else `413 FILE_TOO_LARGE`); whole request
+≤ **45 MB** (`MAX_REQUEST_BYTES`, else `413 PAYLOAD_TOO_LARGE`). The file's bytes must be a real
+JPEG, PNG or WebP image (the declared content type is ignored), otherwise `400`. Files are only
+stored after the request passes its permission checks.
 
 Non-file fields in multipart: send as form fields (strings). Arrays like `facilities` may be JSON string or repeated fields.
 
@@ -257,7 +278,17 @@ Invalidate refresh token server-side.
 
 **Auth:** Bearer
 
-Soft-delete or hard-delete per policy; cancel future bookings.
+Deletes the caller's account (required for App Store / Play Store):
+
+- Upcoming (`on_hold`/`confirmed`) bookings are cancelled, their slots freed and paid
+  advances marked `refunded` (same as a player cancellation).
+- Manager assignments and pending invites end.
+- Ground owners: their grounds become `inactive` and lose their managers. Refused with
+  `422 OWNER_HAS_UPCOMING_BOOKINGS` while those grounds have upcoming bookings.
+- The only remaining admin can't delete themselves (`422 LAST_ADMIN`).
+- Name, city, push token and phone are removed from the account, and the name/phone
+  from the user's bookings and reviews (shown as "Deleted user"). All sessions are revoked.
+- The phone number is released: logging in with it again creates a new, empty account.
 
 ---
 
@@ -487,12 +518,18 @@ Use `date` **or** `from`+`to`.
 | `payment_url` | string | Redirect / deep link to wallet |
 | `payment_id` | string | Internal payment record ID |
 
+Refused with `422 HOLD_EXPIRED` once the booking's `hold_expires_at` has passed.
+
 **After gateway success (webhook):**
 
 - Payment `status = completed`
 - Booking `status = confirmed`
 - Generate `qr_code` token (signed JWT or opaque token)
 - Slot `status = booked`
+
+The slot is claimed only if it is still on hold *for this booking*, and the booking only moves
+from `on_hold`. If the hold was released (expired, cancelled, slot re-held by someone else),
+the booking is not confirmed and the payment is flagged `requires_refund`.
 - Clear hold
 
 **Client polling (implement):**
@@ -597,9 +634,9 @@ On confirmed booking, mobile caches locally:
 
 **Auth:** Bearer (player)
 
-**Content-Type:** `application/json` **or** `multipart/form-data`
+**Content-Type:** `multipart/form-data` (fields below as form fields, photos as files)
 
-**JSON body:**
+**Fields:**
 
 | Field | Type | Required |
 |-------|------|----------|
@@ -610,7 +647,7 @@ On confirmed booking, mobile caches locally:
 | `rating_value` | number | No, 1–5 |
 | `rating_manager` | number | No, 1–5 |
 | `review_text` | string | No, max 1000 |
-| `photos` | string[] | URLs if JSON; or multipart files |
+| `photos` | files | No, max 3 (see §1.6). Photo URLs are not accepted. |
 
 **Rules:**
 
@@ -719,7 +756,9 @@ Same shape as §3.3; managers see all dates (including past for operations).
 
 **Rules:**
 
-- Cannot block `booked` slots.
+- Cannot change the status of a `booked` slot (`422 SLOT_BOOKED`) or of an `on_hold` slot
+  while a player is paying for it (`422 SLOT_ON_HOLD`). Price can still change.
+- If the slot is held or booked between reading and saving, `409 SLOT_CHANGED`.
 - Cannot change times of booked slots without admin override.
 
 ---
@@ -936,7 +975,11 @@ Same shape as §3.3; managers see all dates (including past for operations).
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `is_active` | boolean | Maps to `active` / `inactive` status |
+| `is_active` | boolean | Owner pause/resume: `false` pauses an `active` ground; `true` resumes only a ground the owner paused |
+
+**Rules:** verification, rejection and suspension are admin decisions. A `pending_verification`,
+`suspended` or admin-deactivated ground can't be switched on (or off) by its owner →
+`422 GROUND_STATUS_LOCKED`. Any admin status change clears the owner's pause.
 
 **Response `data`:** Ground
 
@@ -985,22 +1028,41 @@ identical.
 |-------|------|----------|
 | `phone` | string | Yes, E.164 |
 
-**Behavior:**
+**Behavior:** an assignment is an **invite** the invited person must accept (no one's
+role changes without their consent).
 
-- If a user with that phone exists, they're assigned and promoted to `manager`.
-- If not, the row is stored against the phone alone (`manager_id: null`,
-  `is_pending_signup: true`) and resolves to a real user on their first OTP login.
-  Several such invites can coexist on one ground.
-- Re-assigning an already-active phone returns `409 MANAGER_ALREADY_ASSIGNED`.
+- Only grounds that an admin has approved (`active`, verified) can invite;
+  otherwise `422 GROUND_NOT_VERIFIED`. Owner/admin phones → `422 CANNOT_INVITE_ROLE`.
+- The row is created with `status: "pending"`, `is_active: false`. If the phone
+  already has an account the invite is linked to it and a push is sent; otherwise
+  it waits on the phone (`manager_id: null`, `is_pending_signup: true`). A new
+  sign-up is always a `player` and sees the invite in the app.
+- An open (pending or active) invite for the same person → `409 MANAGER_ALREADY_ASSIGNED`.
+  After a decline or removal the owner can invite again.
+- The invitee answers with §7.5.1; accepting sets `status: "active"`,
+  `is_active: true` and their role to `manager`.
 
 `DELETE /owner/grounds/{groundId}/managers/{managerId}`
 
-Deactivates the assignment. The path segment accepts **either** the manager's user id
-**or** the assignment's own `id` — a pending invite has no user id to reference. When
-the removed manager has no other active assignments, their role drops back to `player`.
+Withdraws a pending invite or deactivates an active assignment (`status: "removed"`).
+The path segment accepts **either** the manager's user id **or** the assignment's own
+`id` — a phone-only invite has no user id to reference. When the removed manager has
+no other active assignments, their role drops back to `player`.
 
-**Note:** the list endpoint returns inactive assignments too (they stay auditable);
-filter on `is_active` for display.
+**Note:** the list endpoint returns every assignment, including declined and removed
+ones (they stay auditable); filter on `status` for display.
+
+#### 7.5.1 Manager invites (invitee side)
+
+| Method | Path | |
+|---|---|---|
+| GET | `/users/me/manager-invites` | Pending invites for my account or phone → `ManagerAssignment[]` |
+| POST | `/users/me/manager-invites/{id}/accept` | Become this ground's manager |
+| POST | `/users/me/manager-invites/{id}/decline` | Decline; role unchanged |
+
+Accepting as a `player` who still has `on_hold`/`confirmed`/`arrived` bookings →
+`422 HAS_ACTIVE_BOOKINGS` (becoming a manager ends player access on that number).
+Invites for someone else → `404`.
 
 ### ManagerAssignment
 
@@ -1014,7 +1076,8 @@ filter on `is_active` for display.
   manager_id: string | null;      // null until the invited phone signs up
   manager_name: string | null;
   manager_phone: string;
-  is_active: boolean;
+  is_active: boolean;             // true only once accepted
+  status: "pending" | "active" | "declined" | "removed";
   is_pending_signup: boolean;     // true while manager_id is null
   assigned_at: string;
 }
@@ -1198,10 +1261,11 @@ destination screen (`src/utils/notificationRoutes.ts`).
 | Event | `type` | Audience |
 |-------|--------|----------|
 | Payment cleared, booking confirmed | `booking_confirmed` | Player |
+| Slot starts within the hour (`REMINDER_LEAD_MINUTES`, default 60) | `booking_reminder` | Player |
 | New booking on your ground | `booking_created` | Owner + assigned managers |
 | Booking cancelled | `booking_cancelled` | Player, owner + managers |
 | Booking completed (prompts a review) | `booking_completed` | Player |
-| Assigned as ground manager | `manager_assigned` | Manager |
+| Invited to manage a ground | `manager_invite` | Invitee |
 | Ground approved / rejected / suspended | `ground_status` | Owner |
 | Ground replied to your review | `review_reply` | Player |
 
@@ -1327,6 +1391,9 @@ Core tables (relational):
 | GET | `/owner/grounds/{id}/managers` | Owner |
 | POST | `/owner/grounds/{id}/managers` | Owner |
 | DELETE | `/owner/grounds/{id}/managers/{mid}` | Owner |
+| GET | `/users/me/manager-invites` | Auth |
+| POST | `/users/me/manager-invites/{id}/accept` | Auth |
+| POST | `/users/me/manager-invites/{id}/decline` | Auth |
 | GET | `/owner/analytics` | Owner |
 | GET | `/owner/grounds/{id}/reviews` | Owner |
 | GET | `/admin/analytics` | Admin |

@@ -3,7 +3,18 @@ from __future__ import annotations
 import re
 from typing import Generic, List, TypeVar
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# Upper bounds for money input (PKR). JSON allows Infinity/NaN, which pydantic
+# would otherwise accept and which then break every response that contains them.
+MAX_HOURLY_RATE = 100_000
+MAX_SLOT_PRICE = 2_500_000  # a 24-hour slot at the maximum hourly rate
+
+
+class StrictNumbersModel(BaseModel):
+    """Base for request bodies: rejects inf/nan in every float field."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
 T = TypeVar("T")
 

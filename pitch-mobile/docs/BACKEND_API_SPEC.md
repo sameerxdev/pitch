@@ -110,6 +110,11 @@ Used for:
 - Owner create ground (max **8** photos — `MAX_GROUND_PHOTOS`)
 - Review submission (max **3** photos — `MAX_REVIEW_PHOTOS`)
 
+Limits: each photo ≤ **5 MB** (`MAX_UPLOAD_BYTES`, else `413 FILE_TOO_LARGE`); whole request
+≤ **45 MB** (`MAX_REQUEST_BYTES`, else `413 PAYLOAD_TOO_LARGE`). The file's bytes must be a real
+JPEG, PNG or WebP image (the declared content type is ignored), otherwise `400`. Files are only
+stored after the request passes its permission checks.
+
 Non-file fields in multipart: send as form fields (strings). Arrays like `facilities` may be JSON string or repeated fields.
 
 ---
@@ -487,12 +492,18 @@ Use `date` **or** `from`+`to`.
 | `payment_url` | string | Redirect / deep link to wallet |
 | `payment_id` | string | Internal payment record ID |
 
+Refused with `422 HOLD_EXPIRED` once the booking's `hold_expires_at` has passed.
+
 **After gateway success (webhook):**
 
 - Payment `status = completed`
 - Booking `status = confirmed`
 - Generate `qr_code` token (signed JWT or opaque token)
 - Slot `status = booked`
+
+The slot is claimed only if it is still on hold *for this booking*, and the booking only moves
+from `on_hold`. If the hold was released (expired, cancelled, slot re-held by someone else),
+the booking is not confirmed and the payment is flagged `requires_refund`.
 - Clear hold
 
 **Client polling (implement):**
@@ -597,9 +608,9 @@ On confirmed booking, mobile caches locally:
 
 **Auth:** Bearer (player)
 
-**Content-Type:** `application/json` **or** `multipart/form-data`
+**Content-Type:** `multipart/form-data` (fields below as form fields, photos as files)
 
-**JSON body:**
+**Fields:**
 
 | Field | Type | Required |
 |-------|------|----------|
@@ -610,7 +621,7 @@ On confirmed booking, mobile caches locally:
 | `rating_value` | number | No, 1–5 |
 | `rating_manager` | number | No, 1–5 |
 | `review_text` | string | No, max 1000 |
-| `photos` | string[] | URLs if JSON; or multipart files |
+| `photos` | files | No, max 3 (see §1.6). Photo URLs are not accepted. |
 
 **Rules:**
 
@@ -719,7 +730,9 @@ Same shape as §3.3; managers see all dates (including past for operations).
 
 **Rules:**
 
-- Cannot block `booked` slots.
+- Cannot change the status of a `booked` slot (`422 SLOT_BOOKED`) or of an `on_hold` slot
+  while a player is paying for it (`422 SLOT_ON_HOLD`). Price can still change.
+- If the slot is held or booked between reading and saving, `409 SLOT_CHANGED`.
 - Cannot change times of booked slots without admin override.
 
 ---
@@ -936,7 +949,11 @@ Same shape as §3.3; managers see all dates (including past for operations).
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `is_active` | boolean | Maps to `active` / `inactive` status |
+| `is_active` | boolean | Owner pause/resume: `false` pauses an `active` ground; `true` resumes only a ground the owner paused |
+
+**Rules:** verification, rejection and suspension are admin decisions. A `pending_verification`,
+`suspended` or admin-deactivated ground can't be switched on (or off) by its owner →
+`422 GROUND_STATUS_LOCKED`. Any admin status change clears the owner's pause.
 
 **Response `data`:** Ground
 

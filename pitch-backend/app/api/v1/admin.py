@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.database import get_db
 from app.core.dependencies import require_admin
@@ -26,7 +26,7 @@ async def platform_analytics(
     period: str = Query("week", pattern="^(day|today|week|month)$"),
     anchor: Optional[str] = None,
     _admin=Depends(require_admin),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     return success(await admin_service.get_platform_analytics(db, period=period, anchor=anchor))
 
@@ -40,7 +40,7 @@ async def list_grounds(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     _admin=Depends(require_admin),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     return success(
         await admin_service.list_grounds(
@@ -54,7 +54,7 @@ async def verify_ground(
     ground_id: str,
     body: VerifyGroundBody,
     _admin=Depends(require_admin),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     """Approve a pending ground (→ active) or reject it (→ inactive, with reason)."""
     return success(
@@ -72,7 +72,7 @@ async def update_ground_status(
     ground_id: str,
     body: UpdateGroundStatusBody,
     _admin=Depends(require_admin),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     return success(
         await admin_service.set_ground_status(db, ground_id, status=body.status, reason=body.reason)
@@ -88,7 +88,7 @@ async def list_users(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     _admin=Depends(require_admin),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     return success(
         await admin_service.list_users(db, role=role, search=search, limit=limit, offset=offset)
@@ -100,7 +100,7 @@ async def update_user(
     user_id: str,
     body: UpdateUserBody,
     admin=Depends(require_admin),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     return success(
         await admin_service.update_user(
@@ -118,7 +118,7 @@ async def list_reviews(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     _admin=Depends(require_admin),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     return success(
         await admin_service.list_reviews(
@@ -132,6 +132,6 @@ async def moderate_review(
     review_id: str,
     body: ModerateReviewBody,
     _admin=Depends(require_admin),
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncDatabase = Depends(get_db),
 ):
     return success(await admin_service.set_review_visibility(db, review_id, is_visible=body.is_visible))

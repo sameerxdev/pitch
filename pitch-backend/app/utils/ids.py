@@ -12,13 +12,18 @@ def to_oid(value: Any) -> ObjectId:
     try:
         return ObjectId(str(value))
     except (InvalidId, TypeError) as exc:
-        raise ValueError(f"Invalid ObjectId: {value!r}") from exc
+        # Imported here to keep utils free of FastAPI at import time.
+        from app.core.exceptions import validation_error
+
+        raise validation_error("Invalid id.") from exc
 
 
 def try_oid(value: Any) -> Optional[ObjectId]:
+    if isinstance(value, ObjectId):
+        return value
     try:
-        return to_oid(value)
-    except ValueError:
+        return ObjectId(str(value))
+    except (InvalidId, TypeError):
         return None
 
 

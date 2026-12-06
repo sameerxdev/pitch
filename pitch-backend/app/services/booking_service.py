@@ -6,7 +6,7 @@ from typing import Optional
 
 import jwt
 from bson import ObjectId
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.config import settings
 from app.core.exceptions import business_rule, forbidden, not_found, validation_error
@@ -22,7 +22,7 @@ def calculate_advance(total_price: float, advance_percent: int) -> float:
     return float(math.ceil(raw / 10) * 10)
 
 
-async def create_booking(db: AsyncIOMotorDatabase, player: dict, slot_id: str, ground_id: str) -> dict:
+async def create_booking(db: AsyncDatabase, player: dict, slot_id: str, ground_id: str) -> dict:
     sid = to_oid(slot_id)
     gid = to_oid(ground_id)
     slot = await db.slots.find_one({"_id": sid})
@@ -47,12 +47,31 @@ async def create_booking(db: AsyncIOMotorDatabase, player: dict, slot_id: str, g
         )
 
     now = utcnow()
+    # Stop one account from holding every slot (and renewing every 10 minutes).
+    active_holds = await db.bookings.count_documents(
+        {"player_id": player["_id"], "status": "on_hold", "hold_expires_at": {"$gt": now}}
+    )
+    if active_holds >= settings.MAX_ACTIVE_HOLDS_PER_PLAYER:
+        raise business_rule(
+            "TOO_MANY_HOLDS",
+            "Finish paying for the slots you're holding before holding another.",
+            {"max_active_holds": settings.MAX_ACTIVE_HOLDS_PER_PLAYER},
+        )
     hold_expires = now + timedelta(seconds=settings.HOLD_DURATION_SECONDS)
 
-    # Atomic hold: only if slot is currently available.
+    # Atomic hold: only if slot is currently available. The slot records which
+    # booking holds it, so payment and expiry act on exactly that booking.
+    booking_id = ObjectId()
     update_result = await db.slots.update_one(
         {"_id": sid, "status": "available"},
-        {"$set": {"status": "on_hold", "hold_expires_at": hold_expires, "updated_at": now}},
+        {
+            "$set": {
+                "status": "on_hold",
+                "hold_expires_at": hold_expires,
+                "active_booking_id": booking_id,
+                "updated_at": now,
+            }
+        },
     )
     if update_result.modified_count == 0:
         raise business_rule("SLOT_NOT_AVAILABLE", "This slot is no longer available.")
@@ -61,6 +80,7 @@ async def create_booking(db: AsyncIOMotorDatabase, player: dict, slot_id: str, g
     advance_amount = calculate_advance(total_price, int(ground.get("advance_percent", 20)))
 
     booking_doc = {
+        "_id": booking_id,
         "slot_id": sid,
         "player_id": player["_id"],
         "player_name": player.get("full_name"),
@@ -98,7 +118,7 @@ async def create_booking(db: AsyncIOMotorDatabase, player: dict, slot_id: str, g
 
 
 async def list_my_bookings(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     player_id: ObjectId,
     *,
     status: Optional[str] = None,
@@ -116,7 +136,7 @@ async def list_my_bookings(
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
-async def get_booking(db: AsyncIOMotorDatabase, booking_id: str, *, user: dict) -> dict:
+async def get_booking(db: AsyncDatabase, booking_id: str, *, user: dict) -> dict:
     booking = await db.bookings.find_one({"_id": to_oid(booking_id)})
     if not booking:
         raise not_found("Booking not found.")
@@ -139,7 +159,7 @@ async def get_booking(db: AsyncIOMotorDatabase, booking_id: str, *, user: dict) 
     return booking
 
 
-async def cancel_booking(db: AsyncIOMotorDatabase, player: dict, booking_id: str) -> dict:
+async def cancel_booking(db: AsyncDatabase, player: dict, booking_id: str) -> dict:
     booking = await get_booking(db, booking_id, user=player)
     if booking.get("status") not in ("on_hold", "confirmed"):
         raise business_rule("CANCEL_NOT_ALLOWED", f"Cannot cancel a {booking['status']} booking.")
@@ -148,14 +168,20 @@ async def cancel_booking(db: AsyncIOMotorDatabase, player: dict, booking_id: str
     # The cancellation-policy cutoff (sc-57) will tighten this further.
     if slot_time(booking["slot_date"], booking["start_hour"]) <= now:
         raise business_rule("CANCEL_NOT_ALLOWED", "This slot has already started and can no longer be cancelled.")
-    await db.bookings.update_one(
-        {"_id": booking["_id"]},
+    result = await db.bookings.update_one(
+        {"_id": booking["_id"], "status": {"$in": ["on_hold", "confirmed"]}},
         {"$set": {"status": "cancelled", "cancelled_at": now, "cancellation_reason": "Cancelled by player"}},
     )
-    # Release slot
+    if result.modified_count == 0:
+        raise business_rule("CANCEL_NOT_ALLOWED", "This booking just changed. Refresh and try again.")
+    # Release the slot only if it is still held/booked by this booking.
     await db.slots.update_one(
-        {"_id": booking["slot_id"], "status": {"$in": ["on_hold", "booked"]}},
-        {"$set": {"status": "available", "hold_expires_at": None}},
+        {
+            "_id": booking["slot_id"],
+            "status": {"$in": ["on_hold", "booked"]},
+            "active_booking_id": {"$in": [booking["_id"], None]},
+        },
+        {"$set": {"status": "available", "hold_expires_at": None, "active_booking_id": None}},
     )
     # Refund logic: mark completed payments as refunded (gateway refund out of scope).
     await db.payments.update_many(
@@ -170,7 +196,7 @@ async def cancel_booking(db: AsyncIOMotorDatabase, player: dict, booking_id: str
 
 
 async def arrive_booking(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     manager: dict,
     booking_id: str,
     *,
@@ -222,16 +248,18 @@ async def arrive_booking(
             f"Outside ±{settings.QR_SCAN_WINDOW_MINUTES} minute window for slot start.",
         )
 
-    await db.bookings.update_one(
-        {"_id": booking["_id"]},
+    result = await db.bookings.update_one(
+        {"_id": booking["_id"], "status": "confirmed"},
         {"$set": {"status": "arrived", "arrived_at": now, "updated_at": now}},
     )
+    if result.modified_count == 0:
+        raise business_rule("INVALID_BOOKING_STATE", "This booking just changed. Refresh and try again.")
     booking = await db.bookings.find_one({"_id": booking["_id"]})
     return booking_to_out(booking)
 
 
 async def complete_booking(
-    db: AsyncIOMotorDatabase,
+    db: AsyncDatabase,
     manager: dict,
     booking_id: str,
     *,
@@ -251,9 +279,14 @@ async def complete_booking(
             "INVALID_BOOKING_STATE",
             "Booking must be in 'arrived' state before completion.",
         )
+    if amount_received > float(booking.get("total_price") or 0):
+        raise validation_error(
+            "Amount received can't be more than the booking's total price.",
+            {"amount_received": [f"max {booking.get('total_price')}"]},
+        )
     now = utcnow()
-    await db.bookings.update_one(
-        {"_id": booking["_id"]},
+    result = await db.bookings.update_one(
+        {"_id": booking["_id"], "status": "arrived"},
         {
             "$set": {
                 "status": "completed",
@@ -263,6 +296,8 @@ async def complete_booking(
             }
         },
     )
+    if result.modified_count == 0:
+        raise business_rule("INVALID_BOOKING_STATE", "This booking just changed. Refresh and try again.")
     booking = await db.bookings.find_one({"_id": booking["_id"]})
     notification_service.notify_in_background(
         notification_service.notify_booking_completed(db, booking)
@@ -270,5 +305,7 @@ async def complete_booking(
     return booking_to_out(booking)
 
 
-def issue_qr_token(booking_id: str, ground_id: str) -> str:
-    return create_qr_token(booking_id, ground_id)
+def issue_qr_token(booking: dict) -> str:
+    return create_qr_token(
+        str(booking["_id"]), str(booking["ground_id"]), booking["slot_date"], booking["end_hour"]
+    )
